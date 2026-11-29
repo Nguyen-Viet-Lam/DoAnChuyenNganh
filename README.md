@@ -34,14 +34,10 @@ Copy-Item .env.example .env
 npm ci
 npx prisma generate
 npx prisma migrate deploy
-npm run db:seed
 npm run dev
 ```
 
-Cập nhật `DATABASE_URL`, `JWT_SECRET` và `GEMINI_API_KEY` trong `backend/.env` trước khi chạy. Tài khoản seed dùng cho môi trường phát triển:
-
-- Email: `demo@novelverse.local`
-- Mật khẩu: `Demo1234`
+Cập nhật `DATABASE_URL`, `JWT_SECRET` và `GEMINI_API_KEY` trong `backend/.env` trước khi chạy. Người dùng tự đăng ký tài khoản trên giao diện. Nếu cần tạo quản trị viên ban đầu, cấu hình `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ADMIN_NAME` rồi chạy `npm run db:seed`; dự án không cung cấp tài khoản hoặc mật khẩu mặc định.
 
 ### 2. Frontend
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Lock, Mail, User, ArrowRight, AlertCircle, KeyRound } from 'lucide-react';
+import { X, Lock, Mail, User, ArrowRight, AlertCircle } from 'lucide-react';
 import { authApi } from '../services/api';
 
 export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
@@ -18,12 +18,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
     setError('');
-  };
-
-  const fillDemo = (email) => {
-    setIsLogin(true);
-    setError('');
-    setFormData((prev) => ({ ...prev, email, password: 'Demo1234' }));
   };
 
   const handleSubmit = async (e) => {
@@ -46,7 +40,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         if (!err.response) {
           setError('Không kết nối được máy chủ Backend (cổng 5000). Hãy kiểm tra server.');
         } else {
-          setError(err.response?.data?.message || 'Sai email hoặc mật khẩu (nếu dùng DB mới, hãy dùng tài khoản Demo hoặc Đăng ký mới).');
+          setError(err.response?.data?.message || 'Sai email hoặc mật khẩu. Bạn có thể đăng ký tài khoản mới nếu chưa có tài khoản.');
         }
       } finally {
         setLoading(false);
@@ -138,31 +132,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             </div>
           )}
 
-          {isLogin && (
-            <div className="rounded-xl border border-[#9fc7b8]/25 bg-[#161c1a]/80 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#9fc7b8]">
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Tài khoản mẫu có sẵn (Pass: Demo1234)</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => fillDemo('demo@novelverse.local')}
-                  className="min-h-8 rounded-lg border border-white/10 bg-[#1f2725] px-2.5 text-[11px] text-[#e3e2da] hover:border-[#9fc7b8]/50 transition-colors"
-                >
-                  Dịch giả Demo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillDemo('admin@novelverse.local')}
-                  className="min-h-8 rounded-lg border border-white/10 bg-[#1f2725] px-2.5 text-[11px] text-[#e3e2da] hover:border-[#9fc7b8]/50 transition-colors"
-                >
-                  Quản trị Admin
-                </button>
-              </div>
-            </div>
-          )}
-
           {!isLogin && (
             <div>
               <label className="block text-xs font-medium text-[#98a29b] mb-1.5">Tên hiển thị / Bút danh</label>
@@ -189,7 +158,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                 name="email"
                 value={formData.email}
                 onChange={handleChange}
-                placeholder="demo@novelverse.local"
+                placeholder="email@example.com"
                 className={inputClass}
               />
             </div>
