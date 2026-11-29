@@ -88,7 +88,7 @@ router.get('/me', authenticate, async (req, res) => {
 // Cập nhật thông tin cá nhân (displayName)
 router.put('/profile', authenticate, async (req, res) => {
   const { displayName } = req.body;
-  if (!displayName || !displayName.trim()) {
+  if (!displayName || !displayName.trim() || displayName.trim().length > 80) {
     return res.status(400).json({ message: 'Vui lòng cung cấp tên hiển thị hợp lệ' });
   }
 

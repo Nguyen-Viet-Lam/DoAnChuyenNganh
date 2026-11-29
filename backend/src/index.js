@@ -10,6 +10,8 @@ const translationRoutes = require('./routes/translation');
 const glossaryRoutes = require('./routes/glossary');
 const editorRoutes = require('./routes/editor');
 const qaRoutes = require('./routes/qa');
+const adminRoutes = require('./routes/admin');
+const projectRoutes = require('./routes/projects');
 const prisma = require('./prismaClient');
 
 const app = express();
@@ -37,6 +39,8 @@ app.use('/api', translationRoutes);
 app.use('/api', glossaryRoutes);
 app.use('/api/editor', editorRoutes);
 app.use('/api/editor', qaRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/projects', projectRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', message: 'NovelVerse AI Backend API is running' });

@@ -21,4 +21,21 @@ function validateRegistration({ email, password, displayName }) {
   return { normalizedEmail, normalizedName };
 }
 
-module.exports = { normalizeEmail, validateRegistration };
+const MAX_TXT_SIZE_BYTES = 1024 * 1024;
+
+function validateTxtImport({ filename, sizeBytes, content }) {
+  const cleanName = String(filename || '').trim();
+  if (!cleanName.toLowerCase().endsWith('.txt')) {
+    return { error: 'Chỉ chấp nhận file TXT mã hóa UTF-8' };
+  }
+  if (Number(sizeBytes) > MAX_TXT_SIZE_BYTES) {
+    return { error: 'File TXT không được lớn hơn 1 MB' };
+  }
+  const cleanContent = String(content || '').replace(/^\uFEFF/, '').trim();
+  if (!cleanContent) {
+    return { error: 'File TXT đang rỗng' };
+  }
+  return { content: cleanContent };
+}
+
+module.exports = { MAX_TXT_SIZE_BYTES, normalizeEmail, validateRegistration, validateTxtImport };

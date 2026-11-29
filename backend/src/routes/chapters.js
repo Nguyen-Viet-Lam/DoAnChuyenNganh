@@ -1,6 +1,8 @@
 const express = require('express');
 const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
+const { findAdjacentChapter, summarizeChapterProgress } = require('../utils/chapterOrdering');
+const { canAccessWorkspace, canManageContent } = require('../utils/permissions');
 
 const router = express.Router({ mergeParams: true });
 const CHAPTER_STATUSES = new Set(['DRAFT', 'TRANSLATING', 'PARTIAL', 'TRANSLATED', 'REVIEWED', 'FAILED', 'PUBLISHED']);
@@ -18,13 +20,13 @@ router.get('/novels/:novelId/chapters', authenticate, async (req, res) => {
   try {
     const novel = await prisma.novel.findUnique({
       where: { id: novelId },
-      select: { id: true, title: true, uploaderId: true },
+      select: { id: true, title: true, uploaderId: true, members: { select: { userId: true, role: true } } },
     });
 
     if (!novel) {
       return res.status(404).json({ message: 'Không tìm thấy tiểu thuyết' });
     }
-    if (novel.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (!canAccessWorkspace(novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền xem danh sách chương của truyện này' });
     }
 
@@ -38,13 +40,63 @@ router.get('/novels/:novelId/chapters', authenticate, async (req, res) => {
         wordCount: true,
         createdAt: true,
         updatedAt: true,
+        segments: { select: { status: true } },
       },
       orderBy: { chapterNumber: 'asc' },
     });
 
-    return res.json({ data: chapters });
+    return res.json({
+      data: chapters.map(({ segments, ...chapter }) => ({
+        ...chapter,
+        ...summarizeChapterProgress(segments),
+      })),
+    });
   } catch (error) {
     return res.status(500).json({ message: 'Lỗi khi tải danh sách chương' });
+  }
+});
+
+// Di chuyển chương lên hoặc xuống bằng cách đổi số thứ tự với chương liền kề.
+router.patch('/novels/:novelId/chapters/:id/move', authenticate, async (req, res) => {
+  const { novelId, id } = req.params;
+  const { direction } = req.body;
+
+  if (!['up', 'down'].includes(direction)) {
+    return res.status(400).json({ message: 'Hướng sắp xếp phải là up hoặc down' });
+  }
+
+  try {
+    const novel = await prisma.novel.findUnique({
+      where: { id: novelId },
+      select: { uploaderId: true, members: { select: { userId: true, role: true } } },
+    });
+    if (!novel) return res.status(404).json({ message: 'Không tìm thấy tiểu thuyết' });
+    if (!canManageContent(novel, req.user)) {
+      return res.status(403).json({ message: 'Bạn không có quyền sắp xếp chương của truyện này' });
+    }
+
+    const chapters = await prisma.chapter.findMany({
+      where: { novelId },
+      select: { id: true, chapterNumber: true },
+      orderBy: { chapterNumber: 'asc' },
+    });
+    const current = chapters.find((chapter) => chapter.id === id);
+    if (!current) return res.status(404).json({ message: 'Không tìm thấy chương' });
+
+    const adjacent = findAdjacentChapter(chapters, id, direction);
+    if (!adjacent) {
+      return res.status(400).json({ message: direction === 'up' ? 'Chương đã ở đầu danh sách' : 'Chương đã ở cuối danh sách' });
+    }
+
+    await prisma.$transaction([
+      prisma.chapter.update({ where: { id: current.id }, data: { chapterNumber: 0 } }),
+      prisma.chapter.update({ where: { id: adjacent.id }, data: { chapterNumber: current.chapterNumber } }),
+      prisma.chapter.update({ where: { id: current.id }, data: { chapterNumber: adjacent.chapterNumber } }),
+    ]);
+
+    return res.json({ message: 'Đã cập nhật thứ tự chương' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Không thể cập nhật thứ tự chương' });
   }
 });
 
@@ -61,6 +113,7 @@ router.get('/chapters/:id', authenticate, async (req, res) => {
             id: true,
             title: true,
             uploaderId: true,
+            members: { select: { userId: true, role: true } },
             sourceLanguage: true,
             targetLanguage: true,
           },
@@ -71,7 +124,7 @@ router.get('/chapters/:id', authenticate, async (req, res) => {
     if (!chapter) {
       return res.status(404).json({ message: 'Không tìm thấy chương' });
     }
-    if (chapter.novel.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (!canAccessWorkspace(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền xem chương này' });
     }
 
@@ -97,12 +150,15 @@ router.post('/novels/:novelId/chapters', authenticate, async (req, res) => {
   }
 
   try {
-    const novel = await prisma.novel.findUnique({ where: { id: novelId } });
+    const novel = await prisma.novel.findUnique({
+      where: { id: novelId },
+      include: { members: { select: { userId: true, role: true } } },
+    });
     if (!novel) {
       return res.status(404).json({ message: 'Không tìm thấy tiểu thuyết' });
     }
 
-    if (novel.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (!canManageContent(novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền thêm chương cho bộ truyện này' });
     }
 
@@ -155,7 +211,7 @@ router.put('/chapters/:id', authenticate, async (req, res) => {
     const chapter = await prisma.chapter.findUnique({
       where: { id },
       include: {
-        novel: { select: { uploaderId: true } },
+        novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } },
         _count: { select: { segments: true } },
       },
     });
@@ -164,7 +220,7 @@ router.put('/chapters/:id', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy chương' });
     }
 
-    if (chapter.novel.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (!canManageContent(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền chỉnh sửa chương này' });
     }
     if (
@@ -205,14 +261,14 @@ router.delete('/chapters/:id', authenticate, async (req, res) => {
   try {
     const chapter = await prisma.chapter.findUnique({
       where: { id },
-      include: { novel: { select: { uploaderId: true } } },
+      include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } },
     });
 
     if (!chapter) {
       return res.status(404).json({ message: 'Không tìm thấy chương' });
     }
 
-    if (chapter.novel.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (!canManageContent(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền xóa chương này' });
     }
 
