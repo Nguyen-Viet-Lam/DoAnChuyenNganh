@@ -23,6 +23,7 @@ router.get('/chapters/:id/editor', authenticate, async (req, res) => {
             sourceLanguage: true,
             targetLanguage: true,
             uploaderId: true,
+            members: { select: { userId: true, role: true } },
             glossaryTerms: {
               select: {
                 id: true,
@@ -32,6 +33,16 @@ router.get('/chapters/:id/editor', authenticate, async (req, res) => {
                 notes: true,
               },
               orderBy: { originalTerm: 'asc' },
+            },
+            chapters: {
+              select: {
+                id: true,
+                chapterNumber: true,
+                title: true,
+                status: true,
+                segments: { select: { status: true, needsReview: true } },
+              },
+              orderBy: { chapterNumber: 'asc' },
             },
           },
         },
@@ -71,6 +82,15 @@ router.get('/chapters/:id/editor', authenticate, async (req, res) => {
           originalTitle: chapter.novel.originalTitle,
           sourceLanguage: chapter.novel.sourceLanguage,
           targetLanguage: chapter.novel.targetLanguage,
+          chapters: chapter.novel.chapters.map(({ segments: chapterSegments, ...item }) => ({
+            ...item,
+            totalSegments: chapterSegments.length,
+            completedSegments: chapterSegments.filter((segment) => segment.status === 'COMPLETED').length,
+            needsReview: chapterSegments.filter((segment) => segment.needsReview).length,
+            progressPercent: chapterSegments.length
+              ? Math.round((chapterSegments.filter((segment) => segment.status === 'COMPLETED').length / chapterSegments.length) * 100)
+              : 0,
+          })),
         },
         summary,
         qa: { issues: qa.issues, summary: qa.summary },
@@ -93,7 +113,7 @@ router.put('/segments/:id', authenticate, async (req, res) => {
       where: { id },
       include: {
         chapter: {
-          include: { novel: { select: { uploaderId: true } } },
+          include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } },
         },
       },
     });
@@ -114,6 +134,7 @@ router.put('/segments/:id', authenticate, async (req, res) => {
       updateData.translatedText = translatedText;
       updateData.status = translatedText.trim() ? 'COMPLETED' : 'PENDING';
       updateData.errorMessage = null;
+      updateData.translationSource = 'USER';
     }
     if (needsReview !== undefined) {
       updateData.needsReview = Boolean(needsReview);
@@ -148,7 +169,7 @@ router.put('/segments/:id/toggle-review', authenticate, async (req, res) => {
       where: { id },
       include: {
         chapter: {
-          include: { novel: { select: { uploaderId: true } } },
+          include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } },
         },
       },
     });
@@ -184,7 +205,7 @@ router.post('/chapters/:id/complete-review', authenticate, async (req, res) => {
     const chapter = await prisma.chapter.findUnique({
       where: { id },
       include: {
-        novel: { select: { uploaderId: true } },
+        novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } },
         segments: { orderBy: { orderIndex: 'asc' } },
       },
     });

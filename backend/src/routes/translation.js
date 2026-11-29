@@ -1,13 +1,32 @@
 const express = require('express');
 const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
-const { translateChapterText, splitIntoSegments, STYLE_GUIDES } = require('../services/geminiService');
+const {
+  STYLE_GUIDES,
+  filterGlossaryForText,
+  getConfiguredKeys,
+  packSegmentsIntoBatches,
+  splitIntoSegments,
+  translateChapterText,
+  translateSegmentBatch,
+} = require('../services/geminiService');
+const {
+  TRANSLATION_MODES,
+  getLocalAiStatus,
+  translateWithLocalAi,
+} = require('../services/localAiService');
+const {
+  DEFAULT_WEIGHTS,
+  QUALITY_PROFILES,
+  partitionByQuality,
+} = require('../services/qualityGateService');
 const { refreshChapter, summarizeSegments } = require('../services/chapterStateService');
 const { runQaForChapter } = require('../services/qaService');
+const { canAccessWorkspace, canManageContent } = require('../utils/permissions');
 
 const router = express.Router();
 
-const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT) || 200;
+const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT) || 30;
 const MAX_SEGMENTS_PER_REQUEST = Number(process.env.AI_MAX_SEGMENTS_PER_REQUEST) || 20;
 const MAX_CHAPTER_CHARS = Number(process.env.AI_MAX_CHAPTER_CHARS) || 50000;
 const STALE_TRANSLATING_MS = 5 * 60 * 1000;
@@ -27,9 +46,8 @@ const novelSelect = {
       notes: true,
     },
   },
+  members: { select: { userId: true, role: true } },
 };
-
-const canEdit = (novel, user) => novel.uploaderId === user.sub || user.role === 'ADMIN';
 
 async function usedToday(userId) {
   const start = new Date();
@@ -41,23 +59,68 @@ async function loadChapter(id) {
   return prisma.chapter.findUnique({ where: { id }, include: { novel: { select: novelSelect } } });
 }
 
-// Dịch một đoạn và lưu kết quả ngay, để lỗi giữa chừng không làm mất tiến độ
-async function translateSegment(segment, chapter, userId, style) {
-  await prisma.chapterSegment.update({
-    where: { id: segment.id },
+async function markBatchProcessing(segments) {
+  if (!segments.length) return;
+  await prisma.chapterSegment.updateMany({
+    where: { id: { in: segments.map((s) => s.id) } },
     data: { status: 'PROCESSING', attempts: { increment: 1 }, errorMessage: null },
   });
-  try {
-    // Tự động lọc các thuật ngữ liên quan xuất hiện trong đoạn gốc
-    const relevantGlossary = (chapter.novel?.glossaryTerms || []).filter((term) => {
-      if (!term.originalTerm) return false;
-      if (chapter.novel.sourceLanguage === 'en') {
-        const regex = new RegExp(`\\b${term.originalTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-        return regex.test(segment.originalText);
-      }
-      return segment.originalText.includes(term.originalTerm);
-    });
+}
 
+async function saveTranslatedBatch(segments, translatedTexts, userId, chapterId, logUsage = true, metadata = {}) {
+  const ops = segments.map((segment, index) => (
+    prisma.chapterSegment.update({
+      where: { id: segment.id },
+      data: {
+        translatedText: translatedTexts[index],
+        status: 'COMPLETED',
+        needsReview: Boolean(metadata.needsReview),
+        errorMessage: null,
+        translationSource: metadata.source || undefined,
+        localCandidate: metadata.localCandidates?.[index] || undefined,
+        geminiCandidate: metadata.geminiCandidates?.[index] || undefined,
+        qualityScore: metadata.evaluations?.[index]?.score,
+        qualityDetails: metadata.evaluations?.[index] || undefined,
+      },
+    })
+  ));
+  if (logUsage && segments.length > 0) {
+    ops.push(
+      prisma.aiUsageLog.create({
+        data: { userId, chapterId, segmentId: segments[0].id, success: true },
+      })
+    );
+  }
+  await prisma.$transaction(ops);
+}
+
+async function markBatchFailed(segments, errorMessage, userId, chapterId, logUsage = true) {
+  if (!segments.length) return;
+  const ops = [
+    prisma.chapterSegment.updateMany({
+      where: { id: { in: segments.map((s) => s.id) } },
+      data: { status: 'FAILED', errorMessage },
+    }),
+  ];
+  if (logUsage) {
+    ops.push(
+      prisma.aiUsageLog.create({
+        data: { userId, chapterId, segmentId: segments[0].id, success: false },
+      })
+    );
+  }
+  await prisma.$transaction(ops);
+}
+
+// Dịch lẻ từng đoạn (dùng cho dịch lại 1 đoạn hoặc fallback khi batch JSON bị sai cấu trúc)
+async function translateSegment(segment, chapter, userId, style) {
+  await markBatchProcessing([segment]);
+  try {
+    const relevantGlossary = filterGlossaryForText(
+      chapter.novel?.glossaryTerms || [],
+      segment.originalText,
+      chapter.novel.sourceLanguage
+    );
     const translated = await translateChapterText({
       text: segment.originalText,
       sourceLang: chapter.novel.sourceLanguage,
@@ -66,32 +129,75 @@ async function translateSegment(segment, chapter, userId, style) {
       context: `Truyện: ${chapter.novel.title}. ${chapter.novel.description || ''}`,
       glossary: relevantGlossary,
     });
-    await prisma.chapterSegment.update({
-      where: { id: segment.id },
-      data: { translatedText: translated, status: 'COMPLETED', needsReview: false },
-    });
-    await prisma.aiUsageLog.create({
-      data: { userId, chapterId: chapter.id, segmentId: segment.id, success: true },
+    await saveTranslatedBatch([segment], [translated], userId, chapter.id, true, {
+      source: 'GEMINI',
+      geminiCandidates: [translated],
     });
     return { ok: true };
   } catch (err) {
-    await prisma.chapterSegment.update({
-      where: { id: segment.id },
-      data: { status: 'FAILED', errorMessage: err.message },
-    });
-    await prisma.aiUsageLog.create({
-      data: { userId, chapterId: chapter.id, segmentId: segment.id, success: false },
-    });
+    await markBatchFailed([segment], err.message, userId, chapter.id, true);
     return { ok: false, error: err };
   }
 }
 
-// Danh sách phong cách dịch
+// Dịch 1 lô nhiều đoạn qua Gemini trong 1 request; fallback tách lẻ nếu AI lệch format JSON
+async function translateGeminiBatch(segments, chapter, userId, style) {
+  await markBatchProcessing(segments);
+  const combinedText = segments.map((s) => s.originalText).join('\n');
+  const relevantGlossary = filterGlossaryForText(
+    chapter.novel?.glossaryTerms || [],
+    combinedText,
+    chapter.novel.sourceLanguage
+  );
+
+  try {
+    const translatedList = await translateSegmentBatch({
+      segments,
+      sourceLang: chapter.novel.sourceLanguage,
+      targetLang: chapter.novel.targetLanguage,
+      style,
+      context: `Truyện: ${chapter.novel.title}. ${chapter.novel.description || ''}`,
+      glossary: relevantGlossary,
+    });
+    await saveTranslatedBatch(segments, translatedList, userId, chapter.id, true, {
+      source: 'GEMINI',
+      geminiCandidates: translatedList,
+    });
+    return { ok: true, count: segments.length, calls: 1 };
+  } catch (batchErr) {
+    // Nếu lỗi quota/mạng thì dừng ngay; chỉ fallback tách lẻ khi lỗi format batch trên > 1 đoạn
+    const isFormatIssue = segments.length > 1 && !batchErr.quota && /JSON|translations|thiếu đoạn/i.test(batchErr.message);
+    if (!isFormatIssue) {
+      await markBatchFailed(segments, batchErr.message, userId, chapter.id, true);
+      return { ok: false, error: batchErr, count: 0, calls: 1 };
+    }
+
+    let translatedCount = 0;
+    let calls = 0;
+    for (const seg of segments) {
+      if ((await usedToday(userId)) >= DAILY_LIMIT) {
+        return {
+          ok: false,
+          count: translatedCount,
+          calls,
+          error: Object.assign(new Error(`Đã đạt giới hạn ${DAILY_LIMIT} lượt gọi AI trong ngày`), { quota: true }),
+        };
+      }
+      calls += 1;
+      const single = await translateSegment(seg, chapter, userId, style);
+      if (!single.ok) {
+        return { ok: false, error: single.error, count: translatedCount, calls };
+      }
+      translatedCount += 1;
+    }
+    return { ok: true, count: translatedCount, calls };
+  }
+}
+
 router.get('/translation/styles', (req, res) => {
   res.json({ data: Object.keys(STYLE_GUIDES) });
 });
 
-// Số lượt gọi AI trong ngày
 router.get('/translation/usage', authenticate, async (req, res) => {
   try {
     const used = await usedToday(req.user.sub);
@@ -101,12 +207,32 @@ router.get('/translation/usage', authenticate, async (req, res) => {
   }
 });
 
-// Xem các đoạn và tiến độ dịch của chương
+// Báo cáo khả năng dịch hiện có (Batch Gemini, Multi-key, trạng thái Python Local AI)
+router.get('/translation/capabilities', authenticate, async (req, res) => {
+  const localAi = await getLocalAiStatus();
+  return res.json({
+    data: {
+      styles: Object.keys(STYLE_GUIDES),
+      modes: TRANSLATION_MODES,
+      defaultMode: 'gemini',
+      batchMaxChars: Number(process.env.AI_BATCH_MAX_CHARS) || 4000,
+      geminiKeyCount: getConfiguredKeys().length,
+      localAi,
+      qualityGate: {
+        algorithmVersion: 'quality-gate-v1',
+        weights: DEFAULT_WEIGHTS,
+        profiles: QUALITY_PROFILES,
+        defaultProfile: 'balanced',
+      },
+    },
+  });
+});
+
 router.get('/chapters/:id/segments', authenticate, async (req, res) => {
   try {
     const chapter = await loadChapter(req.params.id);
     if (!chapter) return res.status(404).json({ message: 'Không tìm thấy chương' });
-    if (!canEdit(chapter.novel, req.user)) {
+    if (!canAccessWorkspace(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền xem bản dịch của chương này' });
     }
     const segments = await prisma.chapterSegment.findMany({
@@ -120,19 +246,28 @@ router.get('/chapters/:id/segments', authenticate, async (req, res) => {
 });
 
 /**
- * Dịch chương theo từng đoạn. Gọi lại endpoint này để tiếp tục phần còn lại:
- * đoạn đã COMPLETED không bị dịch lại. body: { style, resegment }
+ * Dịch chương thông minh:
+ * - mode='gemini' (mặc định): gộp lô JSON (~4000 ký tự/lần gọi) để dịch nhanh 1-2 lượt cả chương
+ * - mode='hybrid': Local dịch trước, Quality Gate chấm điểm và chỉ chuyển đoạn dưới ngưỡng sang Gemini
+ * - mode='local': chạy 100% qua Python Local Worker
  */
 router.post('/chapters/:id/translate', authenticate, async (req, res) => {
-  const { style = 'natural', resegment = false } = req.body || {};
+  const { style = 'natural', resegment = false, mode = 'gemini', qualityProfile = 'balanced' } = req.body || {};
   if (!STYLE_GUIDES[style]) {
     return res.status(400).json({ message: `Phong cách không hợp lệ. Chọn: ${Object.keys(STYLE_GUIDES).join(', ')}` });
+  }
+  if (!TRANSLATION_MODES.includes(mode)) {
+    return res.status(400).json({ message: `Chế độ dịch không hợp lệ. Chọn: ${TRANSLATION_MODES.join(', ')}` });
+  }
+
+  if (!QUALITY_PROFILES[qualityProfile]) {
+    return res.status(400).json({ message: `Quality profile khong hop le. Chon: ${Object.keys(QUALITY_PROFILES).join(', ')}` });
   }
 
   try {
     const chapter = await loadChapter(req.params.id);
     if (!chapter) return res.status(404).json({ message: 'Không tìm thấy chương' });
-    if (!canEdit(chapter.novel, req.user)) {
+    if (!canManageContent(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền thực hiện dịch chương này' });
     }
     if (!chapter.originalContent?.trim()) {
@@ -145,7 +280,6 @@ router.post('/chapters/:id/translate', authenticate, async (req, res) => {
       return res.status(409).json({ message: 'Chương đang được dịch, vui lòng chờ' });
     }
 
-    // Chia đoạn lần đầu (hoặc chia lại theo yêu cầu, sẽ mất bản dịch cũ)
     let segments = await prisma.chapterSegment.findMany({
       where: { chapterId: chapter.id },
       orderBy: { orderIndex: 'asc' },
@@ -164,50 +298,162 @@ router.post('/chapters/:id/translate', authenticate, async (req, res) => {
       });
     }
 
-    // Đoạn kẹt ở PROCESSING (server sập giữa chừng) được xử lý như chưa dịch
     const todo = segments.filter((s) => s.status !== 'COMPLETED');
     if (todo.length === 0) {
       return res.json({ message: 'Tất cả các đoạn đã được dịch', progress: summarizeSegments(segments), data: chapter });
     }
 
-    const remainingQuota = DAILY_LIMIT - (await usedToday(req.user.sub));
-    if (remainingQuota <= 0) {
-      return res.status(429).json({ message: `Đã đạt giới hạn ${DAILY_LIMIT} lượt gọi AI trong ngày` });
-    }
-    const batch = todo.slice(0, Math.min(MAX_SEGMENTS_PER_REQUEST, remainingQuota));
+    const batch = todo.slice(0, MAX_SEGMENTS_PER_REQUEST);
 
     await prisma.chapter.update({
       where: { id: chapter.id },
       data: { status: 'TRANSLATING', translationStyle: style },
     });
 
-    // Dịch tuần tự theo thứ tự; dừng ở lỗi đầu tiên (hết hạn mức, mất mạng...) để không gọi API vô ích
-    let stopReason = null;
-    for (const segment of batch) {
-      const result = await translateSegment(segment, chapter, req.user.sub, style);
-      if (!result.ok) {
-        stopReason = result.error.message;
-        break;
+    let localSegments = [];
+    let geminiSegments = [];
+    let localTranslated = 0;
+    let geminiTranslated = 0;
+    let geminiCalls = 0;
+    let fallbackUsed = false;
+    let stopError = null;
+    let qualityAccepted = 0;
+    let qualityEscalated = 0;
+
+    if (mode === 'local') {
+      const localStatus = await getLocalAiStatus();
+      if (!localStatus.ready) {
+        await refreshChapter(chapter.id);
+        return res.status(503).json({
+          code: 'LOCAL_AI_UNAVAILABLE',
+          message: `Local AI chưa sẵn sàng (${localStatus.reason}). Hãy bật ai-worker hoặc chuyển sang Gemini Batch / Hybrid.`,
+        });
+      }
+      localSegments = batch;
+    } else if (mode === 'hybrid') {
+      const localStatus = await getLocalAiStatus();
+      if (localStatus.ready) {
+        localSegments = batch;
+      } else {
+        fallbackUsed = true;
+        geminiSegments = batch;
+      }
+    } else {
+      geminiSegments = batch;
+    }
+
+    if (localSegments.length > 0) {
+      await markBatchProcessing(localSegments);
+      try {
+        const localOutputs = await translateWithLocalAi({
+          segments: localSegments,
+          sourceLang: chapter.novel.sourceLanguage,
+          targetLang: chapter.novel.targetLanguage,
+          style,
+          glossary: chapter.novel.glossaryTerms || [],
+        });
+        if (mode === 'hybrid') {
+          const gate = partitionByQuality(localSegments, localOutputs, {
+            profile: qualityProfile,
+            glossaryTerms: chapter.novel.glossaryTerms || [],
+            sourceLanguage: chapter.novel.sourceLanguage,
+            targetLanguage: chapter.novel.targetLanguage,
+          });
+          await prisma.$transaction(localSegments.map((segment, index) => prisma.chapterSegment.update({
+            where: { id: segment.id },
+            data: {
+              localCandidate: localOutputs[index],
+              qualityScore: gate.evaluations.get(segment.id).score,
+              qualityDetails: gate.evaluations.get(segment.id),
+              translationSource: 'LOCAL_CANDIDATE',
+            },
+          })));
+
+          if (gate.accepted.length > 0) {
+            await saveTranslatedBatch(
+              gate.accepted.map((item) => item.segment),
+              gate.accepted.map((item) => item.translatedText),
+              req.user.sub,
+              chapter.id,
+              false,
+              {
+                source: 'LOCAL',
+                localCandidates: gate.accepted.map((item) => item.translatedText),
+                evaluations: gate.accepted.map((item) => item.evaluation),
+              }
+            );
+          }
+          geminiSegments = gate.needsGemini.map((item) => item.segment);
+          qualityAccepted = gate.accepted.length;
+          qualityEscalated = gate.needsGemini.length;
+          localTranslated = gate.accepted.length;
+        } else {
+          await saveTranslatedBatch(localSegments, localOutputs, req.user.sub, chapter.id, false, {
+            source: 'LOCAL',
+            localCandidates: localOutputs,
+          });
+          localTranslated = localSegments.length;
+        }
+      } catch (localErr) {
+        if (mode === 'hybrid') {
+          fallbackUsed = true;
+          geminiSegments = [...localSegments, ...geminiSegments].sort((a, b) => a.orderIndex - b.orderIndex);
+        } else {
+          await markBatchFailed(localSegments, localErr.message, req.user.sub, chapter.id, false);
+          stopError = localErr;
+        }
+      }
+    }
+
+    if (!stopError && geminiSegments.length > 0) {
+      const remainingQuota = DAILY_LIMIT - (await usedToday(req.user.sub));
+      if (remainingQuota <= 0) {
+        stopError = Object.assign(new Error(`Đã đạt giới hạn ${DAILY_LIMIT} lượt gọi AI trong ngày`), { quota: true });
+      } else {
+        const packedBatches = packSegmentsIntoBatches(geminiSegments);
+        for (const chunk of packedBatches) {
+          if ((await usedToday(req.user.sub)) >= DAILY_LIMIT) {
+            stopError = Object.assign(new Error(`Đã đạt giới hạn ${DAILY_LIMIT} lượt gọi AI trong ngày`), { quota: true });
+            break;
+          }
+          const result = await translateGeminiBatch(chunk, chapter, req.user.sub, style);
+          geminiCalls += result.calls;
+          geminiTranslated += result.count;
+          if (!result.ok) {
+            stopError = result.error;
+            break;
+          }
+        }
       }
     }
 
     const state = await refreshChapter(chapter.id);
+    await runQaForChapter(chapter.id);
     const updated = state.chapter;
     const progress = state.summary;
 
-    if (stopReason) {
-      return res.status(502).json({
-        message: `Dịch bị gián đoạn: ${stopReason}. Gọi lại để tiếp tục từ các đoạn còn lại`,
+    if (stopError) {
+      return res.status(stopError.quota ? 429 : 502).json({
+        code: stopError.quota ? 'AI_QUOTA_EXHAUSTED' : 'AI_TRANSLATION_INTERRUPTED',
+        message: `Dịch bị gián đoạn: ${stopError.message}. Gọi lại để tiếp tục từ các đoạn còn lại`,
         progress,
+        stats: { mode, qualityProfile, localTranslated, geminiTranslated, geminiCalls, fallbackUsed, qualityAccepted, qualityEscalated },
         data: updated,
       });
     }
+
+    const detailParts = [];
+    if (localTranslated > 0) detailParts.push(`Local AI: ${localTranslated} đoạn`);
+    if (geminiTranslated > 0) detailParts.push(`Gemini Batch: ${geminiTranslated} đoạn (${geminiCalls} lượt key)`);
+    if (fallbackUsed) detailParts.push('Local chưa bật -> tự chuyển Gemini');
+    const detailSuffix = detailParts.length ? ` [${detailParts.join(' · ')}]` : '';
+
     return res.json({
-      message:
-        progress.completed < progress.total
-          ? `Đã dịch ${batch.length} đoạn, còn ${progress.total - progress.completed} đoạn. Gọi lại để tiếp tục`
-          : 'Dịch chương bằng Gemini AI thành công. Vui lòng kiểm tra bản dịch trước khi xuất bản',
+      message: progress.completed < progress.total
+        ? `Đã dịch ${localTranslated + geminiTranslated} đoạn, còn ${progress.total - progress.completed} đoạn.${detailSuffix}`
+        : `Dịch chương hoàn tất.${detailSuffix}`,
       progress,
+      stats: { mode, qualityProfile, localTranslated, geminiTranslated, geminiCalls, fallbackUsed, qualityAccepted, qualityEscalated },
       data: updated,
     });
   } catch (error) {
@@ -227,7 +473,7 @@ router.post('/segments/:id/retranslate', authenticate, async (req, res) => {
     if (!segment) return res.status(404).json({ message: 'Không tìm thấy đoạn' });
 
     const chapter = await loadChapter(segment.chapterId);
-    if (!canEdit(chapter.novel, req.user)) {
+    if (!canManageContent(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền dịch lại đoạn này' });
     }
     if ((await usedToday(req.user.sub)) >= DAILY_LIMIT) {
@@ -240,7 +486,12 @@ router.post('/segments/:id/retranslate', authenticate, async (req, res) => {
     const fresh = await prisma.chapterSegment.findUnique({ where: { id: segment.id } });
 
     if (!result.ok) {
-      return res.status(502).json({ message: 'Dịch lại đoạn thất bại', error: result.error.message, data: fresh });
+      return res.status(result.error.quota ? 429 : 502).json({
+        code: result.error.quota ? 'AI_QUOTA_EXHAUSTED' : 'AI_TRANSLATION_INTERRUPTED',
+        message: 'Dịch lại đoạn thất bại',
+        error: result.error.message,
+        data: fresh,
+      });
     }
     return res.json({ message: 'Đã dịch lại đoạn', data: fresh });
   } catch (error) {

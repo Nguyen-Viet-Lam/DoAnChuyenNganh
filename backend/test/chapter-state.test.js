@@ -22,3 +22,10 @@ test('empty translations stay pending in chapter progress', () => {
 test('all completed segments produce translated status', () => {
   assert.equal(deriveChapterStatus([{ status: 'COMPLETED' }, { status: 'COMPLETED' }]), 'TRANSLATED');
 });
+
+test('deriveChapterStatus handles FAILED, PROCESSING and DRAFT states accurately', () => {
+  assert.equal(deriveChapterStatus([{ status: 'FAILED' }, { status: 'PENDING' }]), 'FAILED');
+  assert.equal(deriveChapterStatus([{ status: 'PROCESSING' }, { status: 'PENDING' }]), 'TRANSLATING');
+  assert.equal(deriveChapterStatus([{ status: 'PENDING' }]), 'DRAFT');
+  assert.equal(deriveChapterStatus([]), 'DRAFT');
+});

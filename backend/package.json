@@ -10,6 +10,8 @@
     "prisma:migrate": "prisma migrate dev",
     "test": "node --test",
     "check": "npm run test && npx prisma validate",
+    "dataset:check": "node scripts/export-training-dataset.js",
+    "dataset:export": "node scripts/export-training-dataset.js --write",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "prisma db seed"
