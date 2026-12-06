@@ -9,6 +9,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "test": "node --test",
+    "test:integration": "node --test test/integration/*.test.js",
+    "test:all": "npm run test && npm run test:integration",
     "check": "npm run test && npx prisma validate",
     "dataset:check": "node scripts/export-training-dataset.js",
     "dataset:export": "node scripts/export-training-dataset.js --write",
@@ -23,11 +25,17 @@
     "cors": "^2.8.6",
     "dotenv": "16.4.7",
     "express": "^4.22.3",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3"
   },
   "devDependencies": {
     "nodemon": "3.1.9",
-    "prisma": "6.1.0"
+    "prisma": "6.1.0",
+    "supertest": "^7.3.2"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   },
   "prisma": {
     "seed": "node prisma/seed.js"

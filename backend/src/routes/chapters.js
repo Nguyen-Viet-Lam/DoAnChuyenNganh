@@ -210,6 +210,11 @@ router.put('/chapters/:id', authenticate, async (req, res) => {
   if (status !== undefined && !CHAPTER_STATUSES.has(status)) {
     return res.status(400).json({ message: 'Trạng thái chương không hợp lệ' });
   }
+  if (['REVIEWED', 'PUBLISHED'].includes(status)) {
+    return res.status(400).json({
+      message: 'Hãy dùng quy trình duyệt và xuất bản; không thể đặt trực tiếp trạng thái này.',
+    });
+  }
 
   try {
     const chapter = await prisma.chapter.findUnique({

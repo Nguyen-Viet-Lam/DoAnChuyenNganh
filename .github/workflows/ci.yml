@@ -9,11 +9,27 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: novelverse_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d novelverse_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: backend
     env:
-      DATABASE_URL: postgresql://user:password@localhost:5432/novelverse_ai?schema=public
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/novelverse_test?schema=public
+      JWT_SECRET: ci-only-secret-that-is-longer-than-32-characters
+      NODE_ENV: test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,7 +39,11 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
       - run: npx prisma generate
+      - run: npx prisma migrate deploy
       - run: npm run check
+      - run: npm run test:integration
+        env:
+          RUN_INTEGRATION_TESTS: '1'
       - run: npm audit --omit=dev
 
   frontend:
