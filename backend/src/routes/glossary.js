@@ -1,6 +1,7 @@
 const express = require('express');
 const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
+const { canAccessWorkspace, canEditNovel } = require('../utils/permissions');
 
 const router = express.Router();
 
@@ -10,14 +11,14 @@ const VALID_CATEGORIES = ['CHARACTER', 'LOCATION', 'SKILL', 'ITEM', 'REALM', 'OT
 async function checkNovelOwnership(novelId, user) {
   const novel = await prisma.novel.findUnique({
     where: { id: novelId },
-    select: { id: true, uploaderId: true },
+    select: { id: true, uploaderId: true, members: { select: { userId: true, role: true } } },
   });
   if (!novel) {
     const error = new Error('Không tìm thấy tiểu thuyết');
     error.status = 404;
     throw error;
   }
-  if (novel.uploaderId !== user.sub && user.role !== 'ADMIN') {
+  if (!canEditNovel(novel, user)) {
     const error = new Error('Bạn không có quyền quản lý thuật ngữ của bộ truyện này');
     error.status = 403;
     throw error;
@@ -27,18 +28,12 @@ async function checkNovelOwnership(novelId, user) {
 
 // Lấy danh sách thuật ngữ của tiểu thuyết
 // Hỗ trợ tìm kiếm (?q=), lọc loại (?category=), sắp xếp (?sortBy=)
-router.get('/novels/:novelId/glossary', async (req, res) => {
+router.get('/novels/:novelId/glossary', authenticate, async (req, res) => {
   const { novelId } = req.params;
   const { q, category } = req.query;
 
   try {
-    const novelExists = await prisma.novel.findUnique({
-      where: { id: novelId },
-      select: { id: true, title: true },
-    });
-    if (!novelExists) {
-      return res.status(404).json({ message: 'Không tìm thấy tiểu thuyết' });
-    }
+    await checkNovelOwnership(novelId, req.user);
 
     const where = { novelId };
 
@@ -73,7 +68,9 @@ router.get('/novels/:novelId/glossary', async (req, res) => {
       },
     });
   } catch (error) {
-    return res.status(500).json({ message: 'Lỗi khi tải bảng thuật ngữ' });
+    return res.status(error.status || 500).json({
+      message: error.status ? error.message : 'Lỗi khi tải bảng thuật ngữ',
+    });
   }
 });
 
@@ -197,20 +194,23 @@ router.post('/novels/:novelId/glossary/batch', authenticate, async (req, res) =>
 });
 
 // Lấy chi tiết một thuật ngữ
-router.get('/glossary/:id', async (req, res) => {
+router.get('/glossary/:id', authenticate, async (req, res) => {
   const { id } = req.params;
   try {
     const term = await prisma.glossaryTerm.findUnique({
       where: { id },
       include: {
         novel: {
-          select: { id: true, title: true, uploaderId: true },
+          select: { id: true, title: true, uploaderId: true, members: { select: { userId: true, role: true } } },
         },
       },
     });
 
     if (!term) {
       return res.status(404).json({ message: 'Không tìm thấy thuật ngữ' });
+    }
+    if (!canAccessWorkspace(term.novel, req.user)) {
+      return res.status(403).json({ message: 'Bạn không có quyền xem thuật ngữ này' });
     }
 
     return res.json({ data: term });
@@ -227,14 +227,14 @@ router.put('/glossary/:id', authenticate, async (req, res) => {
   try {
     const term = await prisma.glossaryTerm.findUnique({
       where: { id },
-      include: { novel: { select: { uploaderId: true } } },
+      include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } },
     });
 
     if (!term) {
       return res.status(404).json({ message: 'Không tìm thấy thuật ngữ' });
     }
 
-    if (term.novel.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (!canEditNovel(term.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền chỉnh sửa thuật ngữ này' });
     }
 
@@ -276,14 +276,14 @@ router.delete('/glossary/:id', authenticate, async (req, res) => {
   try {
     const term = await prisma.glossaryTerm.findUnique({
       where: { id },
-      include: { novel: { select: { uploaderId: true } } },
+      include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } },
     });
 
     if (!term) {
       return res.status(404).json({ message: 'Không tìm thấy thuật ngữ' });
     }
 
-    if (term.novel.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (!canEditNovel(term.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền xóa thuật ngữ này' });
     }
 

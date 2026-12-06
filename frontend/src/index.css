@@ -1,38 +1,493 @@
 @tailwind base;
 @tailwind components;
+
+/* Reset browser button defaults & kit .grid/.wrap leaks before @tailwind utilities */
+.nv-workspace :where(button, [type="button"], [type="submit"], [type="reset"]),
+.nv-modal :where(button, [type="button"], [type="submit"], [type="reset"]) {
+  background-color: transparent;
+  background-image: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.nv-workspace :where(.grid),
+.nv-modal :where(.grid) {
+  grid-template-columns: none;
+  row-gap: 0px;
+  column-gap: 0px;
+}
+
+.nv-workspace :where(.grid) > *,
+.nv-modal :where(.grid) > * {
+  grid-column: auto;
+  min-width: 0;
+}
+
+.nv-workspace main > :is(section, .section) {
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+}
+
 @tailwind utilities;
 
-body {
+#root {
+  display: contents;
+}
+
+/* Scope Tailwind border utilities for authenticated workspace & modals so kit base styles stay untouched */
+.nv-workspace *,
+.nv-workspace *::before,
+.nv-workspace *::after,
+.nv-modal *,
+.nv-modal *::before,
+.nv-modal *::after {
+  box-sizing: border-box;
+  border-style: solid;
+  border-width: 0;
+}
+
+/* Authenticated workspace: the same green-black, bone and sage system as the public site. */
+.nv-workspace {
+  color-scheme: dark;
+  --nv-page: #18201d;
+  --nv-panel: #212b27;
+  --nv-rail: #1d2723;
+  --nv-ink: #e3e2da;
+  --nv-muted: #aeb9b3;
+  --nv-line: #3a4943;
+  --nv-action: #9fc7b8;
+}
+
+.nv-workspace ::selection {
+  background: rgba(159, 199, 184, 0.28);
+  color: #f4f2ea;
+}
+
+.nv-workspace :is(input, textarea, select) {
+  color-scheme: dark;
+}
+
+.nv-workspace :is(input, textarea)::placeholder {
+  color: #7f8e87;
+}
+
+.nv-workspace :is(button, input, textarea, select):focus-visible {
+  outline-color: #9fc7b8;
+}
+
+.nv-workspace button,
+.nv-modal button {
+  cursor: pointer;
+}
+
+/* Glass & elevated depth framing on green-black-bone + sage palette */
+header.nav {
+  background: rgba(22, 28, 26, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(159, 199, 184, 0.18);
+}
+
+html[data-tone="dark"] .btn--secondary {
+  background: rgba(31, 39, 37, 0.85);
+  border: 1px solid rgba(159, 199, 184, 0.34);
+  backdrop-filter: blur(8px);
+}
+
+.hero--centred .hero__lead {
+  color: var(--ink);
+}
+
+.hero--centred .pill {
+  background: rgba(31, 39, 37, 0.82);
+  border: 1px solid rgba(159, 199, 184, 0.32);
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.hero--centred .hero__window {
+  background:
+    radial-gradient(circle at 72% 28%, rgba(159, 199, 184, 0.25), transparent 34%),
+    linear-gradient(145deg, #25362f 0%, #1d2925 45%, #18201d 100%);
+  border: 1px solid rgba(159, 199, 184, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 28px 80px -24px rgba(0, 0, 0, 0.8);
+}
+
+.hero--centred .hero__window > .ly-piece {
+  border: 1px solid rgba(159, 199, 184, 0.26);
+  background: rgba(24, 32, 29, 0.94);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 24px 60px -18px rgba(0, 0, 0, 0.78);
+}
+
+/* Crisp accessible high-contrast fill & ring on pause controls */
+button:is(.ui-pause, .loop-pause):focus-visible {
+  opacity: 1 !important;
+  background: #9fc7b8 !important;
+  color: #161c1a !important;
+  border-color: #161c1a !important;
+  outline: 3px solid #9fc7b8 !important;
+  outline-offset: 2px !important;
+  transition: none !important;
+}
+
+@media (max-width: 639px) {
+  .hero__window .ui-meta {
+    display: none;
+  }
+}
+
+/* Dealt section visual sizing (#features & app-frame) */
+#features .panel {
+  --p-h: 320px;
+  overflow: clip;
+}
+
+@media (max-width: 639px) {
+  #features .panel {
+    --p-h: 176px;
+  }
+  #features .section-head {
+    margin-bottom: 12px;
+    gap: 6px;
+  }
+  #features .grid {
+    gap: 12px;
+  }
+  #features .card--row {
+    padding: 14px 16px 0;
+    gap: 8px;
+  }
+  #features .card--row h3 {
+    margin: 0;
+  }
+  #features .card--row p {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.35;
+  }
+}
+
+#features .card {
+  background: linear-gradient(180deg, rgba(34, 44, 41, 0.92) 0%, rgba(25, 33, 30, 0.96) 100%);
+  border: 1px solid rgba(159, 199, 184, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 46px -22px rgba(0, 0, 0, 0.75);
+}
+
+/* Keep doc margin note clear of text on desktop and stacked cleanly on narrow phone */
+@media (min-width: 640px) {
+  .app__pane--open .ui-doc {
+    width: 100%;
+    max-width: 660px;
+    padding-right: 216px;
+  }
+}
+
+@media (max-width: 639px) {
+  .app__pane--open .ui-doc {
+    padding-right: 0;
+  }
+  .app__pane--open .ui-doc__page {
+    padding: 16px 16px 14px;
+    flex: 0 0 auto;
+  }
+  .app__pane--open .ui-doc__note {
+    position: static;
+    width: auto;
+    margin-top: 8px;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* App-frame two-pane window recipe with crisp glass framing */
+.app.ui {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  margin-top: var(--s-6);
+  background: rgba(24, 32, 29, 0.96);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(159, 199, 184, 0.26);
+  border-radius: var(--u-r);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 28px 72px -24px rgba(0, 0, 0, 0.82);
+  overflow: hidden;
+}
+
+.app > .app__pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app > .app__pane + .app__pane {
+  border-left: 1px solid var(--u-line);
+}
+
+.app > .app__pane > .ui-panel {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.app > .app__pane::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 44px;
+  background: linear-gradient(transparent, #18201d);
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .app.ui {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  }
+}
+
+@media (max-width: 1023px) {
+  .app.ui {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    flex: none;
+    height: 600px;
+  }
+  .app > .app__pane--list {
+    max-height: 236px;
+  }
+  .app > .app__pane--list::after {
+    display: none;
+  }
+  .app .ui-win__side {
+    display: none;
+  }
+  .app .ui-win__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app > .app__pane + .app__pane {
+    border-left: 0;
+    border-top: 1px solid var(--u-line);
+  }
+}
+
+@media (max-width: 639px) {
+  .app.ui {
+    grid-template-rows: minmax(0, 1fr);
+    flex: none;
+    height: 525px;
+  }
+  .app > .app__pane--list {
+    display: none;
+  }
+  .app > .app__pane + .app__pane {
+    border-top: 0;
+  }
+}
+
+/* Flush hairline ledger metrics aligned to container grid (no nested band or box indent) */
+.nv-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--gutter);
+  margin-top: auto;
+  padding-top: var(--s-5);
+}
+
+.nv-metric {
+  border-top: 1px solid rgba(159, 199, 184, 0.3);
+  padding: var(--s-4) 0 0;
+}
+
+.nv-metric dt {
+  font-size: var(--t-small);
+  color: var(--muted);
+}
+
+.nv-metric dd {
+  margin: var(--s-2) 0 0;
+  font-family: var(--font-display);
+  font-size: var(--t-stat);
+  line-height: 1.08;
+  color: var(--ink);
+}
+
+@media (max-width: 639px) {
+  .nv-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-4);
+    margin-top: var(--s-5);
+  }
+  .nv-metric {
+    padding: var(--s-3) 0 0;
+  }
+}
+
+/* Clean flush hairlines for open FAQ rows aligned to column grid + framed left FAQ checklist */
+.nv-faq-card {
+  margin-top: var(--s-5);
+  border: 1px solid rgba(159, 199, 184, 0.22) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 44px -22px rgba(0, 0, 0, 0.75) !important;
+}
+
+#faq .faq {
+  display: grid;
+  border-top: 1px solid rgba(159, 199, 184, 0.24);
+}
+
+#faq .faq__item {
+  padding: 24px 0;
+  border-bottom: 1px solid rgba(159, 199, 184, 0.2);
+}
+
+#faq .faq__item h3 {
+  font-size: var(--t-card);
+  font-weight: 500;
+  color: var(--ink);
+  margin: 0 0 6px;
+}
+
+#faq .faq__item p {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  background-color: #f8fafc;
-  color: #0f172a;
+  font-size: var(--t-body);
+  line-height: 1.5;
+  color: color-mix(in oklab, var(--ink) 88%, var(--bg));
 }
 
-.wrap {
-  width: min(100% - 2rem, 80rem);
-  margin-inline: auto;
+/* Footer statement CTA row on sage ground (parted by spacing, no divider rule or offset) */
+.footer--statement .closing__cta.close--word {
+  padding: 0 0 var(--s-6);
 }
 
-:where(button, a, input, textarea, select):focus-visible {
-  outline: 3px solid #2563eb;
-  outline-offset: 3px;
+.close--word .close__word {
+  font-size: clamp(28px, 8.2vw, 118px);
+  line-height: 0.94;
+  letter-spacing: var(--display-tracking-xl);
+  color: var(--ink);
+  margin: var(--s-5) 0 0;
+  max-width: 100%;
 }
 
-.skip-link {
-  position: fixed;
-  top: 0.75rem;
-  left: 0.75rem;
-  z-index: 100;
-  transform: translateY(-160%);
-  border-radius: 0.5rem;
+@media (max-width: 639px) {
+  #faq .section-head {
+    margin-bottom: 12px;
+    gap: 6px;
+  }
+  .nv-faq-card {
+    margin-top: 10px;
+  }
+  .nv-faq-card .ui-checks__head {
+    height: 34px;
+    padding: 0 12px;
+  }
+  .nv-faq-card .ui-checks__list {
+    padding: 4px 12px 8px;
+  }
+  .nv-faq-card .ui-check {
+    min-height: 24px;
+    padding: 2px 0;
+  }
+  #faq .faq__item {
+    padding: 6px 0;
+  }
+  #faq .faq__item h3 {
+    margin: 0 0 2px;
+    font-size: 16px;
+    line-height: 1.25;
+  }
+  #faq .faq__item p {
+    font-size: 16px;
+    line-height: 1.35;
+  }
+  .footer--statement {
+    --padt: 24px;
+    --padb: 20px;
+  }
+  footer.closing > .wrap {
+    row-gap: 12px;
+  }
+  .closing__cta {
+    gap: 8px;
+  }
+  .closing__cta .t-lead {
+    font-size: 16px;
+    line-height: 1.35;
+  }
+  .closing__cta .section-head--split {
+    gap: 8px;
+  }
+  .footer--statement .closing__cta.close--word {
+    padding: 0 0 4px;
+  }
+  .close--word .close__word {
+    margin-top: 4px;
+    font-size: clamp(26px, 9.5vw, 44px);
+  }
+  .closing__links {
+    gap: 8px;
+  }
+  .closing__links > .grid {
+    row-gap: 8px;
+  }
+  .closing__links .span-4 {
+    gap: 4px;
+  }
+  .closing__links .footer__lede {
+    font-size: 16px;
+    line-height: 1.35;
+  }
+  .footer :is(h3, h4):not(.closing__cta *) {
+    margin-bottom: 2px;
+  }
+  .closing__links .span-4,
+  .closing__links .footer__col,
+  .closing__cta .section-head--split > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+/* High-contrast UI tokens inside light & dark mock panels */
+.nv-ui-dark {
+  --fx-bg: #18201d;
+  --fx-surface: #212b27;
+  --fx-ink: #e3e2da;
+  --fx-muted: #b5beb8;
+  --fx-accent: #9fc7b8;
+  --fx-accent-ink: #161c1a;
+  background: #18201d;
+}
+
+.nv-ui-light {
+  --fx-bg: #ffffff;
+  --fx-surface: #f2f4f1;
+  --fx-ink: #161c1a;
+  --fx-muted: #4b554e;
+  --fx-accent: #1d5744;
+  --fx-accent-ink: #ffffff;
   background: #ffffff;
-  padding: 0.75rem 1rem;
-  color: #0f172a;
-  font-weight: 700;
+  color: #161c1a;
 }
 
-.skip-link:focus {
-  transform: translateY(0);
+.nv-ui-light .ui-tg__label {
+  color: #161c1a;
+}
+
+.nv-avatar-chip {
+  background: #2b3833 !important;
+  color: #e3e2da !important;
 }

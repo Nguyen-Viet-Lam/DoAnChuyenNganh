@@ -26,9 +26,15 @@ Thumbs.db
 *.log
 npm-debug.log*
 
+# Local UI audit artifacts
+.taste-skill/
+
 # Database
 *.sqlite3
 *.db
+
+# Generated training data
+backend/data/
 
 # Document files
 *.doc

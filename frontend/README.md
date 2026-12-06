@@ -1,16 +1,37 @@
-# React + Vite
+# NovelVerse AI Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Giao diện React/Vite cho thư viện dự án, biên tập song ngữ, QA, dashboard và khu đọc truyện công khai.
 
-Currently, two official plugins are available:
+## Chạy phát triển
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```powershell
+Copy-Item .env.example .env
+npm ci
+npm run dev
+```
 
-## React Compiler
+Mặc định frontend chạy tại `http://localhost:5173` và gọi API qua biến:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```env
+VITE_API_URL=http://localhost:5000/api
+```
 
-## Expanding the Oxlint configuration
+## Kiểm tra
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+```powershell
+npm run lint
+npm run build
+```
+
+Production build được tạo trong `dist/`. Cần cấu hình web server fallback mọi route về `index.html` nếu triển khai như SPA.
+
+## Luồng chính
+
+1. Đăng ký hoặc đăng nhập.
+2. Tạo truyện và chương trong **Thư viện**.
+3. Dịch, biên tập, chạy QA và duyệt chương trong editor.
+4. Xuất bản chương đã duyệt.
+5. Đọc chương công khai và lưu tiến độ đọc.
+6. Theo dõi tiến độ cá nhân tại **Tổng quan**.
+
+`ErrorBoundary` ở cấp ứng dụng bảo vệ trang khỏi màn hình trắng khi một component gặp lỗi render. Những lỗi API được hiển thị tại màn hình đang thao tác và không chứa thông tin nội bộ của backend.

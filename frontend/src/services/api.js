@@ -21,9 +21,16 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401 && !error.config?.url?.includes('/auth/login')) {
+    const accountLocked = error.response?.data?.code === 'ACCOUNT_LOCKED';
+    if ((error.response?.status === 401 && !error.config?.url?.includes('/auth/login')) || accountLocked) {
       localStorage.removeItem('token');
-      window.dispatchEvent(new CustomEvent('novelverse:session-expired'));
+      window.dispatchEvent(new CustomEvent('novelverse:session-expired', {
+        detail: {
+          message: accountLocked
+            ? 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.'
+            : 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+        },
+      }));
     }
     return Promise.reject(error);
   }
@@ -49,8 +56,8 @@ export const editorApi = {
   getQa: (chapterId) => api.get(`/editor/chapters/${chapterId}/qa`),
   ignoreQaIssue: (issueId) => api.put(`/editor/qa-issues/${issueId}/ignore`),
   restoreQaIssue: (issueId) => api.put(`/editor/qa-issues/${issueId}/restore`),
-  translateChapter: (chapterId, style = 'natural', resegment = false) => (
-    api.post(`/chapters/${chapterId}/translate`, { style, resegment })
+  translateChapter: (chapterId, style = 'natural', resegment = false, mode = 'gemini') => (
+    api.post(`/chapters/${chapterId}/translate`, { style, resegment, mode })
   ),
 };
 
@@ -69,6 +76,42 @@ export const chapterApi = {
   createChapter: (novelId, data) => api.post(`/novels/${novelId}/chapters`, data),
   updateChapter: (id, data) => api.put(`/chapters/${id}`, data),
   deleteChapter: (id) => api.delete(`/chapters/${id}`),
+  moveChapter: (novelId, id, direction) => api.patch(`/novels/${novelId}/chapters/${id}/move`, { direction }),
+  setPublication: (id, action) => api.patch(`/chapters/${id}/publication`, { action }),
+};
+
+export const readerApi = {
+  getNovels: (params) => api.get('/public/novels', { params }),
+  getNovel: (id) => api.get(`/public/novels/${id}`),
+  getChapter: (id) => api.get(`/public/chapters/${id}`),
+};
+
+export const readingProgressApi = {
+  getAll: () => api.get('/reading-progress'),
+  getNovel: (novelId) => api.get(`/reading-progress/${novelId}`),
+  save: (novelId, data) => api.put(`/reading-progress/${novelId}`, data),
+};
+
+export const dashboardApi = {
+  getMine: () => api.get('/dashboard/me'),
+  getAdmin: () => api.get('/dashboard/admin'),
+};
+
+export const genreApi = {
+  getGenres: () => api.get('/genres'),
+};
+
+export const glossaryApi = {
+  getTerms: (novelId, params) => api.get(`/novels/${novelId}/glossary`, { params }),
+  createTerm: (novelId, data) => api.post(`/novels/${novelId}/glossary`, data),
+  updateTerm: (id, data) => api.put(`/glossary/${id}`, data),
+  deleteTerm: (id) => api.delete(`/glossary/${id}`),
+};
+
+export const translationApi = {
+  getStyles: () => api.get('/translation/styles'),
+  getUsage: () => api.get('/translation/usage'),
+  getCapabilities: () => api.get('/translation/capabilities'),
 };
 
 export const authApi = {
@@ -78,6 +121,20 @@ export const authApi = {
   updateProfile: (displayName) => api.put('/auth/profile', { displayName }),
   changePassword: (oldPassword, newPassword) => api.put('/auth/change-password', { oldPassword, newPassword }),
   logout: () => api.post('/auth/logout'),
+};
+
+export const adminApi = {
+  getUsers: (params) => api.get('/admin/users', { params }),
+  setUserLocked: (id, isLocked) => api.patch(`/admin/users/${id}/lock`, { isLocked }),
+};
+
+export const projectApi = {
+  getProjects: (params) => api.get('/projects', { params }),
+  getDashboard: (id) => api.get(`/projects/${id}/dashboard`),
+  updateSettings: (id, visibility) => api.patch(`/projects/${id}/settings`, { visibility }),
+  addMember: (id, data) => api.post(`/projects/${id}/members`, data),
+  updateMember: (id, memberId, role) => api.patch(`/projects/${id}/members/${memberId}`, { role }),
+  removeMember: (id, memberId) => api.delete(`/projects/${id}/members/${memberId}`),
 };
 
 export default api;

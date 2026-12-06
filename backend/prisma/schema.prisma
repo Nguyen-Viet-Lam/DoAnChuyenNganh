@@ -18,6 +18,18 @@ enum NovelStatus {
   COMPLETED
 }
 
+enum NovelVisibility {
+  PRIVATE
+  TEAM
+  PUBLIC
+}
+
+enum ProjectRole {
+  EDITOR
+  REVIEWER
+  VIEWER
+}
+
 enum ChapterStatus {
   DRAFT
   TRANSLATING
@@ -65,8 +77,10 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  novels      Novel[]
-  aiUsageLogs AiUsageLog[]
+  novels          Novel[]
+  aiUsageLogs     AiUsageLog[]
+  readingProgress ReadingProgress[]
+  projectMemberships ProjectMember[]
 
   @@map("users")
 }
@@ -94,16 +108,34 @@ model Novel {
   sourceLanguage String      @default("zh")
   targetLanguage String      @default("vi")
   status         NovelStatus @default(ONGOING)
+  visibility     NovelVisibility @default(PRIVATE)
   uploaderId     String
   uploader       User        @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
-  genres        NovelGenre[]
-  chapters      Chapter[]
-  glossaryTerms GlossaryTerm[]
+  genres          NovelGenre[]
+  chapters        Chapter[]
+  glossaryTerms   GlossaryTerm[]
+  readingProgress ReadingProgress[]
+  members         ProjectMember[]
 
   @@map("novels")
+}
+
+model ProjectMember {
+  id        String      @id @default(uuid())
+  novelId   String
+  novel     Novel       @relation(fields: [novelId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      ProjectRole @default(VIEWER)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@unique([novelId, userId])
+  @@index([userId, role])
+  @@map("project_members")
 }
 
 model NovelGenre {
@@ -129,6 +161,7 @@ model Chapter {
   translationStyle  String?
   segments          ChapterSegment[]
   qaIssues          TranslationQaIssue[]
+  readingProgress   ReadingProgress[]
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
@@ -143,6 +176,11 @@ model ChapterSegment {
   orderIndex     Int
   originalText   String               @db.Text
   translatedText String?              @db.Text
+  localCandidate String?              @db.Text
+  geminiCandidate String?             @db.Text
+  qualityScore   Float?
+  qualityDetails Json?
+  translationSource String?
   status         SegmentStatus        @default(PENDING)
   errorMessage   String?
   attempts       Int                  @default(0)
@@ -205,4 +243,21 @@ model TranslationQaIssue {
   @@unique([segmentId, fingerprint])
   @@index([chapterId, ignored, severity])
   @@map("translation_qa_issues")
+}
+
+model ReadingProgress {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  novelId         String
+  novel           Novel    @relation(fields: [novelId], references: [id], onDelete: Cascade)
+  chapterId       String
+  chapter         Chapter  @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  progressPercent Float    @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([userId, novelId])
+  @@index([userId, updatedAt])
+  @@map("reading_progress")
 }

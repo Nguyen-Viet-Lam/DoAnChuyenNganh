@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, AlertTriangle, CheckCircle2, Clock, Flag, Sparkles } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Clock, Flag, Gauge, Sparkles } from 'lucide-react';
 
 export default function SegmentRow({
   segment,
@@ -47,61 +47,84 @@ export default function SegmentRow({
 
   const wordCount = (text || '').trim().split(/\s+/).filter(Boolean).length;
   const activeIssues = issues.filter((issue) => !issue.ignored);
+  const qualityDetails = segment.qualityDetails || null;
+  const qualityScore = Number.isFinite(segment.qualityScore) ? Math.round(segment.qualityScore) : null;
+  const scoreTone = qualityScore === null
+    ? 'border-[#3a4943] bg-[#18201d] text-[#aeb9b3]'
+    : qualityScore >= 85
+      ? 'border-emerald-300 bg-[#1f352d] text-emerald-200'
+      : qualityScore >= 70
+        ? 'border-amber-300 bg-[#3a3020] text-amber-200'
+        : 'border-rose-300 bg-[#3a2226] text-rose-200';
+
+  const applyCandidate = async (candidate) => {
+    setText(candidate);
+    await onTextChange(segment.id, candidate);
+  };
 
   return (
     <div
       id={`segment-${segment.id}`}
-      className={`grid grid-cols-1 gap-4 rounded-xl border p-4 transition-all md:grid-cols-2 ${
+      className={`editor-segment-row grid grid-cols-1 gap-5 rounded-2xl border p-5 transition-all md:grid-cols-2 ${
         highlighted
-          ? 'border-blue-500 ring-2 ring-blue-200'
+          ? 'border-[#9fc7b8] bg-[#26362d] ring-2 ring-[#9fc7b8]/35'
           : segment.needsReview
-            ? 'border-amber-300 bg-amber-50/50 ring-1 ring-amber-200'
+            ? 'border-amber-500/45 bg-[#332b1d]'
             : segment.status === 'FAILED'
-              ? 'border-rose-300 bg-rose-50/40'
-              : 'border-slate-200 bg-white hover:border-slate-300'
+              ? 'border-rose-500/45 bg-[#3a2226]'
+              : 'border-[#3a4943] bg-[#212b27] hover:border-[#4c5d56]'
       }`}
     >
       <div className="flex flex-col justify-between pr-0 md:pr-2">
         <div>
-          <div className="mb-2 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-500">
+          <div className="mb-3 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#3a4943] bg-[#18201d] px-2.5 py-1 text-xs font-mono font-medium text-[#e3e2da]">
               #{segment.orderIndex + 1}
-              <span className="text-[10px] font-normal uppercase text-slate-400">({sourceLang})</span>
+              <span className="text-[10px] uppercase text-[#aeb9b3]">({sourceLang})</span>
             </span>
             {segment.status === 'PROCESSING' && (
-              <span className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-1 text-[11px] text-blue-600">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-[#9fc7b8]/30 bg-[#18201d] px-2.5 py-1 text-[11px] text-[#9fc7b8]">
                 <Clock className="h-3 w-3 animate-spin" /> Đang dịch...
               </span>
             )}
             {segment.status === 'FAILED' && (
-              <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-1 text-[11px] text-rose-600">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-[#3a2226] px-2.5 py-1 text-[11px] text-rose-300">
                 <AlertCircle className="h-3 w-3" /> Lỗi dịch
               </span>
             )}
           </div>
-          <p className="select-text whitespace-pre-wrap font-serif text-sm leading-relaxed text-slate-800">
-            {segment.originalText}
-          </p>
+          <div className="editor-source-box rounded-xl border p-4">
+            <p className="select-text whitespace-pre-wrap font-serif text-sm leading-7 text-[#e3e2da]/95">
+              {segment.originalText}
+            </p>
+          </div>
         </div>
-        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] text-slate-400">
-          <span>{segment.originalText?.length || 0} ký tự</span>
+        <div className="mt-3 flex items-center justify-between pt-2 text-[11px] text-[#aeb9b3]">
+          <span>{segment.originalText?.length || 0} ký tự gốc</span>
         </div>
       </div>
 
-      <div className="flex flex-col justify-between pl-0 md:border-l md:border-slate-100 md:pl-4">
+      <div className="flex flex-col justify-between pl-0 md:border-l md:border-[#3a4943] md:pl-5">
         <div>
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase text-blue-700">Bản dịch ({targetLang})</span>
-            <div className="flex items-center gap-1">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium uppercase tracking-wide text-[#9fc7b8]">Bản dịch ({targetLang})</span>
+              {qualityScore !== null && (
+                <span className={`inline-flex min-h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold tabular-nums ${scoreTone}`} title="Quality Gate: thuật ngữ, bao phủ, thực thể, độ tự nhiên và cấu trúc">
+                  <Gauge className="h-3.5 w-3.5" /> {qualityScore}/100
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => onToggleReview(segment.id)}
                 title={segment.needsReview ? 'Bỏ đánh dấu xem lại' : 'Đánh dấu cần xem lại'}
                 aria-label={segment.needsReview ? 'Bỏ đánh dấu xem lại' : 'Đánh dấu cần xem lại'}
-                className={`inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs transition-colors ${
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors ${
                   segment.needsReview
-                    ? 'bg-amber-100 font-semibold text-amber-700'
-                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'
+                    ? 'border-amber-500/40 bg-[#3a3020] font-medium text-amber-200'
+                    : 'border-[#3a4943] bg-[#18201d] text-[#aeb9b3] hover:text-[#e3e2da]'
                 }`}
               >
                 <Flag className="h-3.5 w-3.5" />
@@ -112,7 +135,7 @@ export default function SegmentRow({
                 disabled={isRetranslating}
                 onClick={handleRetranslate}
                 title="Lưu bản nháp rồi dịch lại đoạn này bằng AI"
-                className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs text-blue-700 transition-colors hover:bg-blue-50 hover:text-blue-900 disabled:opacity-50"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#9fc7b8]/30 bg-[#18201d] px-3 text-xs font-medium text-[#9fc7b8] transition-colors hover:bg-[#9fc7b8]/15 disabled:opacity-50"
               >
                 <Sparkles className={`h-3.5 w-3.5 ${isRetranslating ? 'animate-spin' : ''}`} />
                 <span className="text-[11px]">{isRetranslating ? 'Đang dịch...' : 'Dịch lại'}</span>
@@ -121,44 +144,80 @@ export default function SegmentRow({
           </div>
 
           <textarea
-            rows={Math.max(3, Math.ceil((segment.originalText?.length || 50) / 70))}
+            rows={Math.max(4, Math.ceil((segment.originalText?.length || 50) / 65))}
             value={text}
             onChange={handleChange}
             onBlur={saveNow}
             placeholder="Nhập hoặc chờ AI tạo bản dịch..."
             aria-label={`Bản dịch đoạn ${segment.orderIndex + 1}`}
-            className="w-full resize-y rounded-lg border border-slate-200 bg-white p-2.5 text-sm leading-relaxed text-slate-900 transition-all focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="editor-translation-input w-full resize-y rounded-xl border p-3.5 text-sm leading-7 transition-all focus:outline-none"
           />
+
+          {(segment.localCandidate || segment.geminiCandidate) && (
+            <div className="editor-candidate-box mt-3 rounded-xl border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#e3e2da]">So sánh đầu ra</span>
+                <span className="text-[11px] text-[#aeb9b3]">Nguồn đang dùng: {segment.translationSource || 'chưa xác định'}</span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {segment.localCandidate && (
+                  <button type="button" onClick={() => applyCandidate(segment.localCandidate)} className="min-h-9 rounded-lg border border-[#3a4943] bg-[#18201d] px-3 text-xs font-medium text-[#e3e2da] hover:border-[#9fc7b8]/40">
+                    Dùng bản Local
+                  </button>
+                )}
+                {segment.geminiCandidate && (
+                  <button type="button" onClick={() => applyCandidate(segment.geminiCandidate)} className="min-h-9 rounded-lg border border-[#9fc7b8]/30 bg-[#26362d] px-3 text-xs font-medium text-[#b8dacd] hover:border-[#9fc7b8]/55">
+                    Dùng bản Gemini
+                  </button>
+                )}
+              </div>
+              {qualityDetails?.metrics && (
+                <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-[#aeb9b3] sm:grid-cols-5">
+                  {[
+                    ['Thuật ngữ', qualityDetails.metrics.terminology?.score],
+                    ['Bao phủ', qualityDetails.metrics.coverage?.score],
+                    ['Thực thể', qualityDetails.metrics.entities?.score],
+                    ['Tự nhiên', qualityDetails.metrics.fluency?.score],
+                    ['Cấu trúc', qualityDetails.metrics.structure?.score],
+                  ].map(([label, value]) => (
+                    <span key={label} className="rounded-lg bg-[#18201d] px-2 py-1.5 text-center">
+                      {label} <strong className="text-[#e3e2da]">{Math.round(value ?? 0)}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {activeIssues.map((issue) => (
             <div
               key={issue.id}
-              className={`mt-2 flex items-start gap-1.5 rounded-lg border p-2 text-xs ${
+              className={`mt-2.5 flex items-start gap-2 rounded-xl border p-2.5 text-xs ${
                 issue.severity === 'ERROR'
-                  ? 'border-rose-200 bg-rose-50 text-rose-700'
-                  : 'border-amber-200 bg-amber-50 text-amber-800'
+                  ? 'border-rose-500/35 bg-[#3a2226] text-rose-200'
+                  : 'border-amber-500/35 bg-[#3a3020] text-amber-200'
               }`}
             >
               {issue.severity === 'ERROR'
-                ? <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                : <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+                ? <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                : <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />}
               <span>{issue.message}</span>
             </div>
           ))}
 
           {segment.errorMessage && (
-            <div className="mt-2 flex items-center gap-1.5 rounded bg-rose-50 p-2 text-xs text-rose-600">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-rose-500/35 bg-[#3a2226] p-2.5 text-xs text-rose-200">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-300" />
               <span>{segment.errorMessage}</span>
             </div>
           )}
         </div>
 
-        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] text-slate-400">
-          <span>{wordCount} từ</span>
+        <div className="mt-3 flex items-center justify-between pt-2 text-[11px] text-[#aeb9b3]">
+          <span>{wordCount} từ tiếng Việt</span>
           {segment.status === 'COMPLETED' && (
-            <span className="flex items-center gap-1 font-medium text-emerald-600">
-              <CheckCircle2 className="h-3 w-3" /> Đã hoàn thành
+            <span className="flex items-center gap-1 font-medium text-emerald-300">
+              <CheckCircle2 className="h-3.5 w-3.5" /> Đã hoàn thành
             </span>
           )}
         </div>

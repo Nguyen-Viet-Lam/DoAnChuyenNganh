@@ -9,7 +9,7 @@ const router = express.Router();
 async function loadEditableChapter(chapterId, user) {
   const chapter = await prisma.chapter.findUnique({
     where: { id: chapterId },
-    include: { novel: { select: { uploaderId: true } } },
+    include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } },
   });
   if (!chapter) return { status: 404, message: 'Không tìm thấy chương truyện' };
   if (!canEditNovel(chapter.novel, user)) return { status: 403, message: 'Bạn không có quyền kiểm tra chương này' };
@@ -42,7 +42,7 @@ router.put('/qa-issues/:id/ignore', authenticate, async (req, res) => {
   try {
     const issue = await prisma.translationQaIssue.findUnique({
       where: { id: req.params.id },
-      include: { chapter: { include: { novel: { select: { uploaderId: true } } } } },
+      include: { chapter: { include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } } } },
     });
     if (!issue) return res.status(404).json({ message: 'Không tìm thấy cảnh báo QA' });
     if (!canEditNovel(issue.chapter.novel, req.user)) return res.status(403).json({ message: 'Bạn không có quyền thao tác' });
@@ -62,7 +62,7 @@ router.put('/qa-issues/:id/restore', authenticate, async (req, res) => {
   try {
     const issue = await prisma.translationQaIssue.findUnique({
       where: { id: req.params.id },
-      include: { chapter: { include: { novel: { select: { uploaderId: true } } } } },
+      include: { chapter: { include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } } } },
     });
     if (!issue) return res.status(404).json({ message: 'Không tìm thấy cảnh báo QA' });
     if (!canEditNovel(issue.chapter.novel, req.user)) return res.status(403).json({ message: 'Bạn không có quyền thao tác' });

@@ -1,13 +1,16 @@
 const express = require('express');
 const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
+const { summarizeChapterProgress } = require('../utils/chapterOrdering');
+const { roleFromNovel, canAccessWorkspace } = require('../utils/permissions');
 
 const router = express.Router();
 const NOVEL_STATUSES = new Set(['DRAFT', 'ONGOING', 'COMPLETED']);
 const SUPPORTED_LANGUAGES = new Set(['zh', 'en', 'vi']);
+const VISIBILITIES = new Set(['PRIVATE', 'TEAM', 'PUBLIC']);
 
 // Lấy danh sách tiểu thuyết (có phân trang, tìm kiếm, lọc)
-router.get('/', async (req, res) => {
+router.get('/', authenticate, async (req, res) => {
   try {
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const limit = Math.max(1, Math.min(100, parseInt(req.query.limit) || 10));
@@ -15,14 +18,16 @@ router.get('/', async (req, res) => {
 
     const { q, status, genreId, sourceLanguage } = req.query;
 
-    const where = {};
+    const where = req.user.role === 'ADMIN'
+      ? {}
+      : { OR: [{ uploaderId: req.user.sub }, { members: { some: { userId: req.user.sub } } }] };
 
     if (q) {
-      where.OR = [
+      where.AND = [{ OR: [
         { title: { contains: q, mode: 'insensitive' } },
         { originalTitle: { contains: q, mode: 'insensitive' } },
         { author: { contains: q, mode: 'insensitive' } },
-      ];
+      ] }];
     }
 
     if (status) {
@@ -58,12 +63,14 @@ router.get('/', async (req, res) => {
           _count: {
             select: { chapters: true },
           },
+          members: { where: { userId: req.user.sub }, select: { userId: true, role: true } },
         },
       }),
     ]);
 
     const formattedNovels = novels.map((novel) => ({
       ...novel,
+      accessRole: roleFromNovel(novel, req.user),
       genres: novel.genres.map((g) => g.genre),
       totalChapters: novel._count.chapters,
     }));
@@ -86,20 +93,35 @@ router.get('/', async (req, res) => {
 router.get('/mine', authenticate, async (req, res) => {
   try {
     const novels = await prisma.novel.findMany({
-      where: req.user.role === 'ADMIN' ? {} : { uploaderId: req.user.sub },
+      where: req.user.role === 'ADMIN'
+        ? {}
+        : { OR: [{ uploaderId: req.user.sub }, { members: { some: { userId: req.user.sub } } }] },
       include: {
         genres: { include: { genre: true } },
+        chapters: {
+          select: {
+            segments: { select: { status: true } },
+          },
+        },
         _count: { select: { chapters: true, glossaryTerms: true } },
+        members: { where: { userId: req.user.sub }, select: { userId: true, role: true } },
       },
       orderBy: { updatedAt: 'desc' },
     });
     return res.json({
-      data: novels.map((novel) => ({
-        ...novel,
-        genres: novel.genres.map((item) => item.genre),
-        totalChapters: novel._count.chapters,
-        totalGlossaryTerms: novel._count.glossaryTerms,
-      })),
+      data: novels.map((novel) => {
+        const allSegments = novel.chapters.flatMap((chapter) => chapter.segments);
+        const progress = summarizeChapterProgress(allSegments);
+        const { chapters, ...novelData } = novel;
+        return {
+          ...novelData,
+          accessRole: roleFromNovel(novel, req.user),
+          genres: novel.genres.map((item) => item.genre),
+          totalChapters: novel._count.chapters,
+          totalGlossaryTerms: novel._count.glossaryTerms,
+          ...progress,
+        };
+      }),
     });
   } catch (error) {
     return res.status(500).json({ message: 'Không thể tải danh sách truyện của bạn' });
@@ -107,7 +129,7 @@ router.get('/mine', authenticate, async (req, res) => {
 });
 
 // Lấy chi tiết một tiểu thuyết theo ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', authenticate, async (req, res) => {
   const { id } = req.params;
 
   try {
@@ -134,16 +156,21 @@ router.get('/:id', async (req, res) => {
           },
           orderBy: { chapterNumber: 'asc' },
         },
+        members: { where: { userId: req.user.sub }, select: { userId: true, role: true } },
       },
     });
 
     if (!novel) {
       return res.status(404).json({ message: 'Không tìm thấy tiểu thuyết' });
     }
+    if (!canAccessWorkspace(novel, req.user)) {
+      return res.status(403).json({ message: 'Bạn không có quyền xem bộ truyện này' });
+    }
 
     return res.json({
       data: {
         ...novel,
+        accessRole: roleFromNovel(novel, req.user),
         genres: novel.genres.map((g) => g.genre),
       },
     });
@@ -163,6 +190,7 @@ router.post('/', authenticate, async (req, res) => {
     sourceLanguage = 'zh',
     targetLanguage = 'vi',
     status = 'ONGOING',
+    visibility = 'PRIVATE',
     genreIds = [],
   } = req.body;
 
@@ -170,6 +198,7 @@ router.post('/', authenticate, async (req, res) => {
     return res.status(400).json({ message: 'Tiêu đề tiểu thuyết không được để trống' });
   }
   if (!NOVEL_STATUSES.has(status)) return res.status(400).json({ message: 'Trạng thái truyện không hợp lệ' });
+  if (!VISIBILITIES.has(visibility)) return res.status(400).json({ message: 'Phạm vi dự án không hợp lệ' });
   if (!SUPPORTED_LANGUAGES.has(sourceLanguage) || !SUPPORTED_LANGUAGES.has(targetLanguage)) {
     return res.status(400).json({ message: 'Ngôn ngữ nguồn hoặc đích không được hỗ trợ' });
   }
@@ -185,6 +214,7 @@ router.post('/', authenticate, async (req, res) => {
         sourceLanguage,
         targetLanguage,
         status,
+        visibility,
         uploaderId: req.user.sub,
         genres: {
           create: genreIds.map((genreId) => ({
@@ -223,11 +253,15 @@ router.put('/:id', authenticate, async (req, res) => {
     sourceLanguage,
     targetLanguage,
     status,
+    visibility,
     genreIds,
   } = req.body;
 
   if (status !== undefined && !NOVEL_STATUSES.has(status)) {
     return res.status(400).json({ message: 'Trạng thái truyện không hợp lệ' });
+  }
+  if (visibility !== undefined && !VISIBILITIES.has(visibility)) {
+    return res.status(400).json({ message: 'Phạm vi dự án không hợp lệ' });
   }
   if (sourceLanguage !== undefined && !SUPPORTED_LANGUAGES.has(sourceLanguage)) {
     return res.status(400).json({ message: 'Ngôn ngữ nguồn không được hỗ trợ' });
@@ -237,12 +271,15 @@ router.put('/:id', authenticate, async (req, res) => {
   }
 
   try {
-    const existing = await prisma.novel.findUnique({ where: { id } });
+    const existing = await prisma.novel.findUnique({
+      where: { id },
+      include: { members: { where: { userId: req.user.sub }, select: { userId: true, role: true } } },
+    });
     if (!existing) {
       return res.status(404).json({ message: 'Không tìm thấy tiểu thuyết' });
     }
 
-    if (existing.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (roleFromNovel(existing, req.user) !== 'OWNER') {
       return res.status(403).json({ message: 'Bạn không có quyền chỉnh sửa bộ truyện này' });
     }
 
@@ -255,6 +292,7 @@ router.put('/:id', authenticate, async (req, res) => {
       ...(sourceLanguage !== undefined && { sourceLanguage }),
       ...(targetLanguage !== undefined && { targetLanguage }),
       ...(status !== undefined && { status }),
+      ...(visibility !== undefined && { visibility }),
     };
 
     if (Array.isArray(genreIds)) {
@@ -293,12 +331,15 @@ router.delete('/:id', authenticate, async (req, res) => {
   const { id } = req.params;
 
   try {
-    const existing = await prisma.novel.findUnique({ where: { id } });
+    const existing = await prisma.novel.findUnique({
+      where: { id },
+      include: { members: { where: { userId: req.user.sub }, select: { userId: true, role: true } } },
+    });
     if (!existing) {
       return res.status(404).json({ message: 'Không tìm thấy tiểu thuyết' });
     }
 
-    if (existing.uploaderId !== req.user.sub && req.user.role !== 'ADMIN') {
+    if (roleFromNovel(existing, req.user) !== 'OWNER') {
       return res.status(403).json({ message: 'Bạn không có quyền xóa bộ truyện này' });
     }
 
