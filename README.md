@@ -65,7 +65,15 @@ npm run lint
 npm run build
 ```
 
-CI chạy đúng bốn cổng kiểm tra trên. Kiểm thử API tích hợp cần một PostgreSQL thử nghiệm riêng; CI hiện không tự khởi tạo database để tuân theo quy trình không dùng Docker.
+CI chạy các cổng kiểm tra trên. Pull request khởi tạo PostgreSQL tạm thời trong GitHub Actions và kiểm thử tích hợp luồng tạo truyện → QA → duyệt → xuất bản → đọc → lưu tiến độ. Môi trường phát triển trên máy vẫn không yêu cầu Docker.
+
+Chạy integration test với database thử nghiệm đã migrate:
+
+```powershell
+cd backend
+$env:RUN_INTEGRATION_TESTS='1'
+npm run test:integration
+```
 
 Khi backend đang chạy, có thể chạy smoke test không làm thay đổi dữ liệu:
 
@@ -74,6 +82,8 @@ Khi backend đang chạy, có thể chạy smoke test không làm thay đổi d�
 ```
 
 Checklist bàn giao và kịch bản demo nằm tại [`docs/week-8-completion.md`](docs/week-8-completion.md).
+Hướng dẫn triển khai nằm tại [`docs/deployment.md`](docs/deployment.md), checklist nghiệm thu cuối tại [`docs/final-acceptance.md`](docs/final-acceptance.md).
+Báo cáo tuần hoàn thiện nằm tại [`docs/week-9-finalization.md`](docs/week-9-finalization.md).
 
 ## Biến môi trường quan trọng
 
@@ -82,7 +92,7 @@ Checklist bàn giao và kịch bản demo nằm tại [`docs/week-8-completion.m
 | `DATABASE_URL` | Chuỗi kết nối PostgreSQL |
 | `JWT_SECRET` | Khóa ký JWT; production phải dài ít nhất 32 ký tự |
 | `GEMINI_API_KEY` | Khóa Google Gemini |
-| `GEMINI_MODEL` | Model Gemini, mặc định `gemini-2.5-flash` |
+| `GEMINI_MODEL` | Model Gemini, mặc định `gemini-3.5-flash-lite` |
 | `GEMINI_TIMEOUT_MS` | Timeout cho request Gemini |
 | `FRONTEND_URL` | Origin frontend được phép gọi API |
 | `VITE_API_URL` | URL API mà frontend sử dụng |

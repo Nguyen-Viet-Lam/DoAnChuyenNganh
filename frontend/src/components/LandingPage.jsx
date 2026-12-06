@@ -16,19 +16,19 @@ const FAQ_ITEMS = [
     a: 'Dịch trực tiếp tiếng Trung và tiếng Anh sang tiếng Việt theo từ điển riêng.',
   },
   {
-    q: 'Kiểm tra chất lượng bản dịch',
+    q: 'Công cụ QA cho bản dịch',
     a: 'Khóa duyệt khi còn đoạn trống, bản dịch quá ngắn hoặc sai tên Glossary.',
   },
   {
-    q: 'Hàng đợi tự động lưu bản dịch',
+    q: 'Hàng đợi lưu bản dịch',
     a: 'Hàng đợi lưu nối tiếp từng đoạn và tự lưu nháp trước khi gọi AI.',
   },
   {
-    q: 'Phân quyền nội dung truyện',
+    q: 'Phân quyền dự án tiểu thuyết',
     a: 'Chỉ người tạo truyện hoặc quản trị viên được sửa nội dung và duyệt chương.',
   },
   {
-    q: 'Hạn mức dịch AI theo ngày',
+    q: 'Hạn mức dịch tiểu thuyết AI',
     a: 'Mọi đoạn đã dịch được lưu vào PostgreSQL để bạn dịch tiếp sau.',
   },
 ];
@@ -108,7 +108,7 @@ export default function LandingPage({ onOpenAuth, onOpenReader }) {
                 <a className="pill" href="#workspace">
                   <span>3 ngôn ngữ · QA 3 lớp</span>
                 </a>
-                <h1 id="hero-h">Công cụ dịch tiểu thuyết song ngữ</h1>
+                <h1 id="hero-h">NovelVerse AI — dịch và biên tập tiểu thuyết</h1>
                 <p className="hero__lead">
                   Tách đoạn tự động bằng Gemini, cố định tên riêng qua Glossary và kiểm tra QA 3 lớp trước khi duyệt chương.
                 </p>
