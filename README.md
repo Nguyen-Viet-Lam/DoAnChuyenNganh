@@ -4,7 +4,7 @@
 
 ## Trạng thái hiện tại
 
-Nhánh `feat/week-6-quality-and-library` đã hoàn thiện phạm vi tuần 6 và sửa các thiếu sót quan trọng của tuần 1–5:
+Phạm vi đến tuần 8 đã được tích hợp trên ứng dụng:
 
 - Xác thực JWT, chuẩn hóa email, kiểm tra email/mật khẩu và phân quyền dữ liệu theo chủ sở hữu.
 - CRUD tiểu thuyết, chương và thuật ngữ.
@@ -13,6 +13,9 @@ Nhánh `feat/week-6-quality-and-library` đã hoàn thiện phạm vi tuần 6 v
 - QA Engine phát hiện bản dịch rỗng, quá ngắn và sai thuật ngữ; cảnh báo được lưu trong PostgreSQL.
 - Giao diện QA hỗ trợ nhảy tới đoạn lỗi, bỏ qua/khôi phục cảnh báo và chặn duyệt khi còn lỗi bắt buộc.
 - Thư viện tiểu thuyết và quản lý chương trên frontend.
+- Quy trình duyệt → xuất bản/thu hồi chương; dữ liệu nguồn, bản nháp và thông tin sở hữu không bị lộ qua API công khai.
+- Khu đọc truyện công khai cho khách; tài khoản đăng nhập được tự động lưu và tiếp tục vị trí đọc.
+- Dashboard cá nhân tổng hợp dự án, phân đoạn, QA, lượt AI và chương gần đây; quản trị viên có thêm chỉ số toàn hệ thống.
 - Health check riêng cho tiến trình và database.
 
 ## Công nghệ
@@ -63,6 +66,14 @@ npm run build
 ```
 
 CI chạy đúng bốn cổng kiểm tra trên. Kiểm thử API tích hợp cần một PostgreSQL thử nghiệm riêng; CI hiện không tự khởi tạo database để tuân theo quy trình không dùng Docker.
+
+Khi backend đang chạy, có thể chạy smoke test không làm thay đổi dữ liệu:
+
+```powershell
+.\tools\smoke-week8.ps1
+```
+
+Checklist bàn giao và kịch bản demo nằm tại [`docs/week-8-completion.md`](docs/week-8-completion.md).
 
 ## Biến môi trường quan trọng
 

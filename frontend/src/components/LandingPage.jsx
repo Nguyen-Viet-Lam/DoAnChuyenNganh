@@ -33,7 +33,7 @@ const FAQ_ITEMS = [
   },
 ];
 
-export default function LandingPage({ onOpenAuth }) {
+export default function LandingPage({ onOpenAuth, onOpenReader }) {
   useEffect(() => {
     const refreshKit = () => window.__novelverseLandingKit?.refresh();
     if (window.__novelverseLandingKit) refreshKit();
@@ -83,6 +83,9 @@ export default function LandingPage({ onOpenAuth }) {
           </nav>
 
           <div className="nav__actions">
+            <button type="button" className="btn btn--secondary" onClick={onOpenReader}>
+              Xem thư viện truyện
+            </button>
             <button type="button" className="btn btn--primary" onClick={onOpenAuth}>
               Mở không gian dịch
             </button>
@@ -117,19 +120,20 @@ export default function LandingPage({ onOpenAuth }) {
                       <path className="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5" />
                     </svg>
                   </button>
-                  <a className="link" href="#workspace">Xem trình biên tập</a>
+                  <button type="button" className="btn btn--secondary" onClick={onOpenReader}>Xem thư viện truyện</button>
                 </div>
               </div>
 
               <div
                 className="hero__window"
-                data-fx="gradient-mesh"
+                data-fx="painterly-landscape"
                 data-fx-seed="11"
+                data-fx-params={PAINTERLY_PARAMS}
                 data-visual="hero-editor"
                 role="img"
                 aria-label="Cửa sổ trình biên tập song ngữ NovelVerse AI đối chiếu bản gốc tiếng Trung và bản dịch tiếng Việt"
               >
-                <div className="ly-piece ui ui-panel ui-win nv-ui-dark" data-ui="window" aria-hidden="true">
+                <div className="ly-piece ui ui-panel ui-win nv-ui-dark" aria-hidden="true">
                   <div className="ui-win__bar">
                     <span className="ui-dots" aria-hidden="true"><i /><i /><i /></span>
                     <span className="ui-win__crumb">Chương 1 <i>/</i> <b>Thiên tài sa sút</b></span>
@@ -195,7 +199,6 @@ export default function LandingPage({ onOpenAuth }) {
               <div className="app__pane app__pane--list">
                 <div
                   className="ui ui-panel ui-win"
-                  data-ui="window"
                   data-open="Bản nháp"
                   data-work="Đang dịch"
                   data-done="Đã duyệt"
@@ -295,7 +298,7 @@ export default function LandingPage({ onOpenAuth }) {
               </div>
 
               <div className="app__pane app__pane--open" data-ui-loop>
-                <div className="ui ui-doc" data-ui="doc">
+                  <div className="ui ui-doc">
                   <article className="ui-doc__page">
                     <div className="ui-doc__label">Chương 2 · Đấu chi khí tam đoạn · Đoạn #4</div>
                     <div className="ui-doc__title">Đối chiếu song ngữ</div>
@@ -354,7 +357,7 @@ export default function LandingPage({ onOpenAuth }) {
                   <div className="panel panel--flush" data-fx="painterly-landscape" data-fx-seed="21" data-fx-params={PAINTERLY_PARAMS}>
                     <div className="stage stage--fade-b">
                       <div className="at-rise fit to-edge" style={{ '--fit-max': '380px', '--ax': 'max(24px, 50% - 190px)', '--ay': '36px' }} data-ui-loop>
-                        <div className="ui ui-panel ui-stat nv-ui-light" data-ui="stat" data-from="62" data-to="88" data-suffix="%">
+                  <div className="ui ui-panel ui-stat nv-ui-light" data-from="62" data-to="88" data-suffix="%">
                           <div className="ui-stat__head">
                             <div className="ui-stat__top">
                               <span className="ui-stat__label">Tiến độ hoàn thành chương</span>
@@ -394,7 +397,7 @@ export default function LandingPage({ onOpenAuth }) {
                   <div className="panel panel--flush" data-fx="painterly-landscape" data-fx-seed="22" data-fx-params={PAINTERLY_PARAMS}>
                     <div className="stage stage--fade-b">
                       <div className="at-rise fit to-edge" style={{ '--fit-max': '380px', '--ax': 'max(24px, 50% - 190px)', '--ay': '30px', '--ay-sm': '16px' }}>
-                        <div className="ui ui-panel ui-search nv-ui-light" data-ui="search">
+                  <div className="ui ui-panel ui-search nv-ui-light">
                           <div className="ui-search__field">
                             <svg className="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
                             <span className="ui-search__q"><span data-search-q>Tiêu Viêm</span><i className="ui-search__caret" /></span>
@@ -426,7 +429,7 @@ export default function LandingPage({ onOpenAuth }) {
                 <div className="panel panel--flush" data-fx="painterly-landscape" data-fx-seed="23" data-fx-params={PAINTERLY_PARAMS}>
                   <div className="stage">
                     <div className="at-rise fit" style={{ '--fit-max': '360px', '--ax': 'max(24px, 50% - 180px)', '--ay': '32px', '--ay-sm': '22px' }}>
-                      <div className="ui ui-panel ui-checks nv-ui-light" data-ui="checklist">
+                <div className="ui ui-panel ui-checks nv-ui-light">
                         <div className="ui-checks__head">
                           <div className="ui-title">Bộ lọc Translation QA</div>
                           <span className="ui-spacer" />
@@ -455,7 +458,7 @@ export default function LandingPage({ onOpenAuth }) {
                 <div className="panel panel--flush" data-fx="painterly-landscape" data-fx-seed="24" data-fx-params={PAINTERLY_PARAMS}>
                   <div className="stage">
                     <div className="at-right fit" style={{ '--fit-max': '360px', '--ax': '24px', '--ay': '32px', '--ay-sm': '12px' }}>
-                      <div className="ui ui-panel ui-toggles nv-ui-light" data-ui="toggles">
+                <div className="ui ui-panel ui-toggles nv-ui-light">
                         <div className="ui-head">
                           <div className="ui-title">Bảo vệ phiên biên tập</div>
                           <span className="ui-spacer" />
@@ -520,7 +523,7 @@ export default function LandingPage({ onOpenAuth }) {
                   <h2 id="faq-h">FAQ về bản dịch NovelVerse AI</h2>
                   <p>Giải đáp nhanh về ngôn ngữ, hạn mức AI và cơ chế kiểm duyệt chương.</p>
                 </div>
-                <div className="ui ui-panel ui-checks nv-ui-dark nv-faq-card" data-ui="checklist" role="img" aria-label="Tiêu chuẩn kiểm duyệt một chương">
+                <div className="ui ui-panel ui-checks nv-ui-dark nv-faq-card" role="img" aria-label="Tiêu chuẩn kiểm duyệt một chương">
                   <div className="ui-checks__head">
                     <div className="ui-title">Tiêu chuẩn xuất bản</div>
                     <span className="ui-spacer" />
@@ -557,7 +560,12 @@ export default function LandingPage({ onOpenAuth }) {
         </section>
       </main>
 
-      <footer className="footer closing footer--statement" id="contact" aria-labelledby="close-h">
+      <footer
+        className="footer closing footer--statement"
+        id="contact"
+        aria-labelledby="close-h"
+        style={{ '--action': 'var(--p-action)', '--action-ink': 'var(--p-action-ink)' }}
+      >
         <div className="wrap">
           <div className="closing__cta close--word">
             <div className="section-head--split">

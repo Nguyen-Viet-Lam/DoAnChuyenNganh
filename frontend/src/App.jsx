@@ -1,15 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Library, LogOut, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { BookOpen, Glasses, LayoutDashboard, Library, LogOut, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import AccountModal from './components/AccountModal';
 import AuthModal from './components/AuthModal';
 import BilingualEditor from './components/BilingualEditor';
 import LandingPage from './components/LandingPage';
 import NovelLibrary from './components/NovelLibrary';
 import CollaborationDashboard from './components/CollaborationDashboard';
+import PublicReader from './components/PublicReader';
+import WorkspaceDashboard from './components/WorkspaceDashboard';
 import { authApi } from './services/api';
 
 export default function App() {
-  const [view, setView] = useState('library');
+  const [view, setView] = useState(() => (
+    new URLSearchParams(window.location.search).has('reader') ? 'reader' : 'library'
+  ));
   const [selectedChapterId, setSelectedChapterId] = useState(null);
   const [user, setUser] = useState(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -71,6 +75,18 @@ export default function App() {
   }
 
   if (!user) {
+    if (view === 'reader') {
+      return (
+        <>
+          <AuthModal
+            isOpen={isAuthOpen}
+            onClose={() => setIsAuthOpen(false)}
+            onAuthSuccess={(userData) => { setUser(userData); setView('reader'); }}
+          />
+          <PublicReader standalone onBack={() => setView('library')} onLogin={() => setIsAuthOpen(true)} />
+        </>
+      );
+    }
     return (
       <>
         <AuthModal
@@ -83,7 +99,7 @@ export default function App() {
             {toast.message}
           </div>
         )}
-        <LandingPage onOpenAuth={() => setIsAuthOpen(true)} />
+        <LandingPage onOpenAuth={() => setIsAuthOpen(true)} onOpenReader={() => setView('reader')} />
       </>
     );
   }
@@ -98,7 +114,7 @@ export default function App() {
         </div>
       )}
 
-      <header className="fixed inset-x-0 top-0 z-40 h-[72px] border-b border-[#3a4943] bg-[#18201d]/95 backdrop-blur-md">
+      {view !== 'editor' && <header className="fixed inset-x-0 top-0 z-40 h-[72px] border-b border-[#3a4943] bg-[#18201d]/95 backdrop-blur-md">
         <nav className="wrap flex h-full items-center justify-between" aria-label="Điều hướng làm việc">
           <button type="button" onClick={goToLibrary} className="flex min-h-11 items-center gap-3 rounded-lg text-left text-[#e3e2da] hover:opacity-90">
             <span className="mark" data-mark="stack" aria-hidden="true" />
@@ -106,6 +122,20 @@ export default function App() {
           </button>
 
           <div className="hidden items-center gap-1 rounded-xl border border-[#3a4943] bg-[#212b27] p-1 text-xs sm:flex">
+            <button
+              type="button"
+              onClick={() => setView('dashboard')}
+              className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 font-medium transition-colors ${view === 'dashboard' ? 'bg-[#9fc7b8] text-[#18201d]' : 'text-[#aeb9b3] hover:text-[#e3e2da]'}`}
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" /> Tổng quan
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('reader')}
+              className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 font-medium transition-colors ${view === 'reader' ? 'bg-[#9fc7b8] text-[#18201d]' : 'text-[#aeb9b3] hover:text-[#e3e2da]'}`}
+            >
+              <Glasses className="h-3.5 w-3.5" /> Đọc truyện
+            </button>
             <button
               type="button"
               onClick={() => setView('collaboration')}
@@ -157,7 +187,7 @@ export default function App() {
             </button>
           </div>
         </nav>
-      </header>
+      </header>}
 
       <AccountModal
         isOpen={isAccountOpen}
@@ -166,8 +196,22 @@ export default function App() {
         onUserChange={(updatedUser) => setUser((prev) => ({ ...prev, ...updatedUser }))}
       />
 
-      <div id="main-content" className="pt-[72px]">
-        <div className="wrap flex items-center gap-1 pt-4 sm:hidden" aria-label="Điều hướng nhanh">
+      <div id="main-content" className={view === 'editor' ? '' : 'pt-[72px]'}>
+        {view !== 'editor' && <div className="wrap flex items-center gap-1 overflow-x-auto pt-4 sm:hidden" aria-label="Điều hướng nhanh">
+          <button
+            type="button"
+            onClick={() => setView('dashboard')}
+            className={`inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium ${view === 'dashboard' ? 'border-[#9fc7b8] bg-[#9fc7b8] text-[#18201d]' : 'border-[#3a4943] bg-[#212b27] text-[#aeb9b3]'}`}
+          >
+            <LayoutDashboard className="h-3.5 w-3.5" /> Tổng quan
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('reader')}
+            className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium ${view === 'reader' ? 'border-[#9fc7b8] bg-[#9fc7b8] text-[#18201d]' : 'border-[#3a4943] bg-[#212b27] text-[#aeb9b3]'}`}
+          >
+            <Glasses className="h-3.5 w-3.5" /> Đọc
+          </button>
           <button
             type="button"
             onClick={() => setView('collaboration')}
@@ -190,12 +234,16 @@ export default function App() {
           >
             <BookOpen className="h-3.5 w-3.5" /> Biên tập
           </button>
-        </div>
+        </div>}
 
-        {view === 'editor' && selectedChapterId ? (
+        {view === 'reader' ? (
+          <PublicReader isAuthenticated onBack={goToLibrary} />
+        ) : view === 'editor' && selectedChapterId ? (
           <BilingualEditor chapterId={selectedChapterId} onOpenChapter={openEditor} onBack={goToLibrary} />
         ) : view === 'collaboration' ? (
           <CollaborationDashboard onOpenEditor={openEditor} onNotify={notify} />
+        ) : view === 'dashboard' ? (
+          <WorkspaceDashboard user={user} onOpenEditor={openEditor} onOpenReader={() => setView('reader')} />
         ) : (
           <NovelLibrary onOpenEditor={openEditor} onNotify={notify} />
         )}

@@ -17,7 +17,7 @@ export default function QaPanel({ qa, running, onRun, onJump, onIgnore, onRestor
   );
 
   return (
-    <aside className="z-20 flex w-full flex-col border-l border-[#3a4943] bg-[#212b27] xl:sticky xl:top-[146px] xl:h-[calc(100vh-146px)] xl:w-96">
+    <aside className="editor-context-panel editor-qa-panel z-20 flex w-full flex-col xl:w-[340px]">
       <div className="p-4 border-b border-[#3a4943] flex items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-medium text-[#e3e2da]">Kiểm tra chất lượng (QA)</h2>

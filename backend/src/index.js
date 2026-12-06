@@ -12,6 +12,9 @@ const editorRoutes = require('./routes/editor');
 const qaRoutes = require('./routes/qa');
 const adminRoutes = require('./routes/admin');
 const projectRoutes = require('./routes/projects');
+const publicRoutes = require('./routes/public');
+const readingRoutes = require('./routes/reading');
+const dashboardRoutes = require('./routes/dashboard');
 const prisma = require('./prismaClient');
 
 const app = express();
@@ -28,6 +31,11 @@ app.use(cors({
   },
 }));
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
+app.use('/api', (req, res, next) => {
+  res.charset = 'utf-8';
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -41,6 +49,9 @@ app.use('/api/editor', editorRoutes);
 app.use('/api/editor', qaRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/projects', projectRoutes);
+app.use('/api/public', publicRoutes);
+app.use('/api/reading-progress', readingRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', message: 'NovelVerse AI Backend API is running' });

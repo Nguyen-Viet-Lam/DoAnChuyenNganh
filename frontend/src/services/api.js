@@ -77,6 +77,24 @@ export const chapterApi = {
   updateChapter: (id, data) => api.put(`/chapters/${id}`, data),
   deleteChapter: (id) => api.delete(`/chapters/${id}`),
   moveChapter: (novelId, id, direction) => api.patch(`/novels/${novelId}/chapters/${id}/move`, { direction }),
+  setPublication: (id, action) => api.patch(`/chapters/${id}/publication`, { action }),
+};
+
+export const readerApi = {
+  getNovels: (params) => api.get('/public/novels', { params }),
+  getNovel: (id) => api.get(`/public/novels/${id}`),
+  getChapter: (id) => api.get(`/public/chapters/${id}`),
+};
+
+export const readingProgressApi = {
+  getAll: () => api.get('/reading-progress'),
+  getNovel: (novelId) => api.get(`/reading-progress/${novelId}`),
+  save: (novelId, data) => api.put(`/reading-progress/${novelId}`, data),
+};
+
+export const dashboardApi = {
+  getMine: () => api.get('/dashboard/me'),
+  getAdmin: () => api.get('/dashboard/admin'),
 };
 
 export const genreApi = {

@@ -3,6 +3,7 @@ const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
 const { findAdjacentChapter, summarizeChapterProgress } = require('../utils/chapterOrdering');
 const { canAccessWorkspace, canManageContent } = require('../utils/permissions');
+const { getPublicationTarget } = require('../utils/publicContent');
 
 const router = express.Router({ mergeParams: true });
 const CHAPTER_STATUSES = new Set(['DRAFT', 'TRANSLATING', 'PARTIAL', 'TRANSLATED', 'REVIEWED', 'FAILED', 'PUBLISHED']);
@@ -148,6 +149,9 @@ router.post('/novels/:novelId/chapters', authenticate, async (req, res) => {
   if (!CHAPTER_STATUSES.has(status)) {
     return res.status(400).json({ message: 'Trạng thái chương không hợp lệ' });
   }
+  if (['REVIEWED', 'PUBLISHED'].includes(status)) {
+    return res.status(400).json({ message: 'Chương mới phải hoàn tất quy trình dịch và duyệt trước khi xuất bản' });
+  }
 
   try {
     const novel = await prisma.novel.findUnique({
@@ -223,6 +227,15 @@ router.put('/chapters/:id', authenticate, async (req, res) => {
     if (!canManageContent(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền chỉnh sửa chương này' });
     }
+    if (chapter.status === 'PUBLISHED') {
+      return res.status(409).json({ message: 'Hãy gỡ xuất bản trước khi chỉnh sửa chương' });
+    }
+    if (status === 'PUBLISHED') {
+      return res.status(400).json({ message: 'Hãy dùng thao tác Xuất bản sau khi chương đã được duyệt' });
+    }
+    if (status === 'REVIEWED' && chapter.status !== 'REVIEWED') {
+      return res.status(400).json({ message: 'Hãy hoàn tất quy trình biên tập và QA để duyệt chương' });
+    }
     if (
       originalContent !== undefined
       && originalContent.trim() !== chapter.originalContent.trim()
@@ -254,6 +267,49 @@ router.put('/chapters/:id', authenticate, async (req, res) => {
   }
 });
 
+// Xuất bản chỉ từ REVIEWED; gỡ xuất bản đưa chương về REVIEWED.
+router.patch('/chapters/:id/publication', authenticate, async (req, res) => {
+  const { action } = req.body;
+  if (!['publish', 'unpublish'].includes(action)) {
+    return res.status(400).json({ message: 'Thao tác phải là publish hoặc unpublish' });
+  }
+
+  try {
+    const chapter = await prisma.chapter.findUnique({
+      where: { id: req.params.id },
+      include: { novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } } },
+    });
+    if (!chapter) return res.status(404).json({ message: 'Không tìm thấy chương' });
+    if (!canManageContent(chapter.novel, req.user)) {
+      return res.status(403).json({ message: 'Bạn không có quyền xuất bản chương này' });
+    }
+
+    const targetStatus = getPublicationTarget(chapter.status, action);
+    if (!targetStatus) {
+      return res.status(409).json({
+        message: action === 'publish'
+          ? 'Chỉ chương đã duyệt mới được xuất bản'
+          : 'Chỉ chương đã xuất bản mới có thể gỡ xuất bản',
+      });
+    }
+    if (action === 'publish' && !chapter.translatedContent?.trim()) {
+      return res.status(400).json({ message: 'Chương chưa có bản dịch đã duyệt để xuất bản' });
+    }
+
+    const updated = await prisma.chapter.update({
+      where: { id: chapter.id },
+      data: { status: targetStatus },
+      select: { id: true, chapterNumber: true, title: true, status: true, updatedAt: true },
+    });
+    return res.json({
+      message: action === 'publish' ? 'Đã xuất bản chương' : 'Đã gỡ xuất bản chương',
+      data: updated,
+    });
+  } catch {
+    return res.status(500).json({ message: 'Không thể cập nhật trạng thái xuất bản' });
+  }
+});
+
 // Xóa chương
 router.delete('/chapters/:id', authenticate, async (req, res) => {
   const { id } = req.params;
@@ -270,6 +326,9 @@ router.delete('/chapters/:id', authenticate, async (req, res) => {
 
     if (!canManageContent(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền xóa chương này' });
+    }
+    if (chapter.status === 'PUBLISHED') {
+      return res.status(409).json({ message: 'Hãy gỡ xuất bản trước khi xóa chương' });
     }
 
     await prisma.chapter.delete({ where: { id } });

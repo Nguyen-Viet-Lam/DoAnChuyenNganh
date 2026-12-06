@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Filter, Layers, LoaderCircle } from 'lucide-react';
+import { AlertCircle, BookOpenText, Columns2, FileText, Filter, Layers, LoaderCircle } from 'lucide-react';
 import { editorApi, translationApi } from '../services/api';
 import EditorHeader from './EditorHeader';
 import GlossarySidebar from './GlossarySidebar';
 import QaPanel from './QaPanel';
 import SegmentRow from './SegmentRow';
 import ChapterSidebar from './ChapterSidebar';
+import './editor-workspace.css';
 
 const EMPTY_DATA = {
   chapter: null,
@@ -16,6 +17,8 @@ const EMPTY_DATA = {
   qa: { issues: [], summary: { total: 0, errors: 0, warnings: 0, ignored: 0 } },
 };
 
+const SUPPORTED_TRANSLATION_STYLES = ['modern', 'natural', 'ancient', 'wuxia', 'xianxia'];
+
 export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   const [data, setData] = useState(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
@@ -24,13 +27,14 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   const [showGlossary, setShowGlossary] = useState(false);
   const [showQa, setShowQa] = useState(true);
   const [onlyReview, setOnlyReview] = useState(false);
+  const [viewMode, setViewMode] = useState('bilingual');
   const [retranslatingId, setRetranslatingId] = useState(null);
   const [isCompleting, setIsCompleting] = useState(false);
   const [qaRunning, setQaRunning] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
   const [highlightedId, setHighlightedId] = useState(null);
   const [toast, setToast] = useState(null);
-  const [styles, setStyles] = useState(['modern', 'natural', 'ancient', 'wuxia', 'xianxia']);
+  const [styles, setStyles] = useState(SUPPORTED_TRANSLATION_STYLES);
   const [translationStyle, setTranslationStyle] = useState('natural');
   const [translationMode, setTranslationMode] = useState('hybrid');
   const [qualityProfile, setQualityProfile] = useState('balanced');
@@ -52,7 +56,8 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
     try {
       const response = await editorApi.getChapterEditor(chapterId);
       setData(response.data.data);
-      setTranslationStyle(response.data.data.chapter?.translationStyle || 'natural');
+      const storedStyle = response.data.data.chapter?.translationStyle;
+      setTranslationStyle(SUPPORTED_TRANSLATION_STYLES.includes(storedStyle) ? storedStyle : 'natural');
       const [stylesResult, usageResult, capabilitiesResult] = await Promise.allSettled([
         translationApi.getStyles(),
         translationApi.getUsage(),
@@ -293,9 +298,12 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
     result[issue.segmentId].push(issue);
     return result;
   }, {});
+  const translatedWordCount = data.segments.reduce((total, segment) => (
+    total + (segment.translatedText || '').trim().split(/\s+/).filter(Boolean).length
+  ), 0);
 
   return (
-    <div className="min-h-screen bg-[#18201d] flex flex-col">
+    <div className="editor-workspace min-h-screen flex flex-col">
       {toast && (
         <div role="status" className={`fixed bottom-5 right-5 z-[70] max-w-sm px-4 py-3 rounded-xl border shadow-2xl text-sm font-medium ${toast.type === 'error' ? 'border-rose-500/40 bg-[#3a2226] text-rose-200' : 'border-[#9fc7b8]/35 bg-[#212b27] text-[#e3e2da]'}`}>
           {toast.message}
@@ -328,59 +336,62 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
         onBack={onBack}
       />
 
-      <div className="flex-1 flex w-full flex-col xl:flex-row">
+      <div className="editor-shell flex-1 flex w-full flex-col xl:flex-row">
         <ChapterSidebar novel={data.novel} activeChapterId={chapterId} onOpenChapter={onOpenChapter} />
-        <main className="min-w-0 flex-1 space-y-4 bg-[#18201d] p-4 md:p-5">
-          <div className="flex flex-col gap-3 bg-[#212b27] px-4 py-3 rounded-2xl border border-[#3a4943] sm:flex-row sm:items-center sm:justify-between">
+        <main className="editor-canvas min-w-0 flex-1">
+          <div className="editor-canvas-toolbar flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3">
               <label className="xl:hidden">
                 <span className="sr-only">Chuyển chương</span>
-                <select value={chapterId} onChange={(event) => onOpenChapter(event.target.value)} className="min-h-10 max-w-[230px] rounded-xl border border-[#3a4943] bg-[#18201d] px-3 text-xs font-medium text-[#e3e2da] focus:border-[#9fc7b8] focus:outline-none">
+                <select value={chapterId} onChange={(event) => onOpenChapter(event.target.value)} className="editor-select min-h-10 max-w-[230px] px-3 text-xs font-medium">
                   {(data.novel?.chapters || []).map((chapter) => <option key={chapter.id} value={chapter.id}>Chương {chapter.chapterNumber}: {chapter.title}</option>)}
                 </select>
               </label>
-              <div className="flex items-center gap-2 text-xs text-[#aeb9b3]">
-              <Layers className="w-4 h-4 text-[#9fc7b8]" />
-              <span>Hiển thị <strong className="text-[#e3e2da]">{displayedSegments.length}</strong> trong {data.segments.length} đoạn</span>
+              <div className="editor-view-tabs" role="tablist" aria-label="Chế độ hiển thị chương">
+                {[
+                  ['bilingual', Columns2, 'Song ngữ'],
+                  ['translation', BookOpenText, 'Bản dịch'],
+                  ['source', FileText, 'Bản gốc'],
+                ].map(([mode, Icon, label]) => (
+                  <button key={mode} type="button" role="tab" aria-selected={viewMode === mode} onClick={() => setViewMode(mode)} className={viewMode === mode ? 'is-active' : ''}>
+                    <Icon className="h-3.5 w-3.5" /> {label}
+                  </button>
+                ))}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setOnlyReview((value) => !value)}
-              className={`min-h-10 flex items-center gap-2 px-3.5 rounded-xl text-xs font-medium border transition-colors ${
-                onlyReview
-                  ? 'bg-[#3a3020] border-amber-500/40 text-amber-200'
-                  : 'bg-[#18201d] border-[#3a4943] text-[#e3e2da] hover:border-[#4c5d56]'
-              }`}
-            >
-              <Filter className="w-3.5 h-3.5" />
-              {onlyReview ? 'Hiện tất cả đoạn' : 'Chỉ đoạn cần xem lại'}
-            </button>
+            <div className="flex items-center gap-3">
+              <span className="editor-segment-count"><Layers className="h-3.5 w-3.5" /> {displayedSegments.length}/{data.segments.length} đoạn · {translatedWordCount} từ</span>
+              {viewMode === 'bilingual' && <button type="button" onClick={() => setOnlyReview((value) => !value)} className={`editor-filter-button ${onlyReview ? 'is-active' : ''}`}>
+                <Filter className="w-3.5 h-3.5" />
+                {onlyReview ? 'Hiện tất cả' : 'Cần xem lại'}
+              </button>}
+            </div>
           </div>
 
+          <div className="editor-document-scroll">
           {displayedSegments.length === 0 ? (
-            <div className="rounded-2xl border border-[#3a4943] bg-[#212b27] p-12 text-center">
-              <p className="text-base font-medium text-[#e3e2da]">
+            <div className="editor-empty-state p-12 text-center">
+              <p className="text-base font-medium">
                 {data.segments.length === 0 ? 'Chương chưa được chia đoạn' : 'Không có đoạn phù hợp với bộ lọc hiện tại.'}
               </p>
               {data.segments.length === 0 && (
                 <>
-                  <p className="mx-auto mt-2 max-w-md text-sm text-[#aeb9b3]">
+                  <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
                     Bắt đầu dịch để hệ thống chia nội dung gốc thành các đoạn, lưu từng kết quả và áp dụng bảng thuật ngữ.
                   </p>
                   <button
                     type="button"
                     disabled={isTranslating}
                     onClick={handleTranslateChapter}
-                    className="mt-5 min-h-11 rounded-xl bg-[#9fc7b8] px-5 text-sm font-semibold text-[#18201d] hover:bg-[#b8dacd] disabled:opacity-60"
+                    className="editor-primary-button mt-5 min-h-11 px-5 text-sm font-semibold disabled:opacity-60"
                   >
                     {isTranslating ? 'Đang dịch chương...' : 'Bắt đầu dịch bằng AI'}
                   </button>
                 </>
               )}
             </div>
-          ) : (
-            <div className="space-y-4">
+          ) : viewMode === 'bilingual' ? (
+            <div className="editor-segment-list">
               {displayedSegments.map((segment) => (
                 <SegmentRow
                   key={segment.id}
@@ -396,7 +407,17 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
                 />
               ))}
             </div>
+          ) : (
+            <article className="editor-reading-page">
+              <p className="editor-reading-kicker">{data.novel?.title}</p>
+              <h1>Chương {data.chapter?.chapterNumber}: {data.chapter?.title}</h1>
+              <div className="editor-reading-rule" />
+              {data.segments.map((segment) => (
+                <p key={segment.id}>{viewMode === 'translation' ? (segment.translatedText || 'Đoạn này chưa có bản dịch.') : segment.originalText}</p>
+              ))}
+            </article>
           )}
+          </div>
         </main>
 
         {showQa && (

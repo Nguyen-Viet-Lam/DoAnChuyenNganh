@@ -109,6 +109,9 @@ html[data-tone="dark"] .btn--secondary {
 }
 
 .hero--centred .hero__window {
+  background:
+    radial-gradient(circle at 72% 28%, rgba(159, 199, 184, 0.25), transparent 34%),
+    linear-gradient(145deg, #25362f 0%, #1d2925 45%, #18201d 100%);
   border: 1px solid rgba(159, 199, 184, 0.28);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),

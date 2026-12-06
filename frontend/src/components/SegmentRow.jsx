@@ -65,7 +65,7 @@ export default function SegmentRow({
   return (
     <div
       id={`segment-${segment.id}`}
-      className={`grid grid-cols-1 gap-5 rounded-2xl border p-5 transition-all md:grid-cols-2 ${
+      className={`editor-segment-row grid grid-cols-1 gap-5 rounded-2xl border p-5 transition-all md:grid-cols-2 ${
         highlighted
           ? 'border-[#9fc7b8] bg-[#26362d] ring-2 ring-[#9fc7b8]/35'
           : segment.needsReview
@@ -93,7 +93,7 @@ export default function SegmentRow({
               </span>
             )}
           </div>
-          <div className="rounded-xl border border-[#2f3c37] bg-[#18201d] p-4">
+          <div className="editor-source-box rounded-xl border p-4">
             <p className="select-text whitespace-pre-wrap font-serif text-sm leading-7 text-[#e3e2da]/95">
               {segment.originalText}
             </p>
@@ -150,11 +150,11 @@ export default function SegmentRow({
             onBlur={saveNow}
             placeholder="Nhập hoặc chờ AI tạo bản dịch..."
             aria-label={`Bản dịch đoạn ${segment.orderIndex + 1}`}
-            className="w-full resize-y rounded-xl border border-[#3a4943] bg-[#18201d] p-3.5 text-sm leading-7 text-[#e3e2da] placeholder-[#aeb9b3]/55 transition-all focus:border-[#9fc7b8] focus:outline-none focus:ring-1 focus:ring-[#9fc7b8]"
+            className="editor-translation-input w-full resize-y rounded-xl border p-3.5 text-sm leading-7 transition-all focus:outline-none"
           />
 
           {(segment.localCandidate || segment.geminiCandidate) && (
-            <div className="mt-3 rounded-xl border border-[#3a4943] bg-[#212b27] p-3">
+            <div className="editor-candidate-box mt-3 rounded-xl border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[#e3e2da]">So sánh đầu ra</span>
                 <span className="text-[11px] text-[#aeb9b3]">Nguồn đang dùng: {segment.translationSource || 'chưa xác định'}</span>

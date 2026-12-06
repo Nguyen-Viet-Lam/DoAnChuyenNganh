@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowDown, ArrowLeft, ArrowUp, BookOpen, ChevronRight, FilePlus2, Image, Languages, Library,
+  ArrowDown, ArrowLeft, ArrowUp, BookOpen, BookUp2, ChevronRight, FilePlus2, Image, Languages, Library,
   LoaderCircle, Pencil, Plus, Search, Trash2, Upload,
 } from 'lucide-react';
 import { chapterApi, genreApi, novelApi } from '../services/api';
@@ -51,6 +51,7 @@ export default function NovelLibrary({ onOpenEditor, onNotify }) {
   const [chapterForm, setChapterForm] = useState(null);
   const [saving, setSaving] = useState(false);
   const [movingChapterId, setMovingChapterId] = useState(null);
+  const [publishingChapterId, setPublishingChapterId] = useState(null);
 
   const loadNovels = useCallback(async () => {
     setLoading(true);
@@ -230,6 +231,21 @@ export default function NovelLibrary({ onOpenEditor, onNotify }) {
     }
   };
 
+  const setPublication = async (chapter) => {
+    const action = chapter.status === 'PUBLISHED' ? 'unpublish' : 'publish';
+    setPublishingChapterId(chapter.id);
+    try {
+      await chapterApi.setPublication(chapter.id, action);
+      await loadChapters(selectedNovel);
+      await loadNovels();
+      onNotify(action === 'publish' ? 'Đã xuất bản chương' : 'Đã gỡ xuất bản chương');
+    } catch (error) {
+      onNotify(error.response?.data?.message || 'Không thể cập nhật trạng thái xuất bản', 'error');
+    } finally {
+      setPublishingChapterId(null);
+    }
+  };
+
   if (selectedNovel) {
     const canManageContent = ['OWNER', 'EDITOR'].includes(selectedNovel.accessRole);
     const canOpenEditor = ['OWNER', 'EDITOR', 'REVIEWER'].includes(selectedNovel.accessRole);
@@ -330,20 +346,28 @@ export default function NovelLibrary({ onOpenEditor, onNotify }) {
                   >
                     Biên tập
                   </button>
-                  <button
+                  {['REVIEWED', 'PUBLISHED'].includes(chapter.status) && <button
+                    type="button"
+                    disabled={publishingChapterId === chapter.id}
+                    onClick={() => setPublication(chapter)}
+                    className="min-h-10 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#9fc7b8] bg-[#18201d] hover:border-[#9fc7b8]/50 border border-[#3a4943] rounded-xl disabled:opacity-50"
+                  >
+                    <BookUp2 className="h-3.5 w-3.5" /> {chapter.status === 'PUBLISHED' ? 'Gỡ xuất bản' : 'Xuất bản'}
+                  </button>}
+                  {chapter.status !== 'PUBLISHED' && <button
                     type="button"
                     onClick={() => editChapter(chapter)}
                     className="min-h-10 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#e3e2da] bg-[#18201d] hover:border-[#4c5d56] border border-[#3a4943] rounded-xl"
                   >
                     <Pencil className="w-3.5 h-3.5" /> Sửa
-                  </button>
-                  <button
+                  </button>}
+                  {chapter.status !== 'PUBLISHED' && <button
                     type="button"
                     onClick={() => removeChapter(chapter)}
                     className="min-h-10 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-rose-300 bg-[#3a2226] hover:bg-rose-500/20 border border-rose-500/25 rounded-xl"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Xóa
-                  </button>
+                  </button>}
                 </div>}
               </article>
             ))}
@@ -368,7 +392,9 @@ export default function NovelLibrary({ onOpenEditor, onNotify }) {
                 </label>
                 <Field label="Trạng thái">
                   <select className={inputClass} value={chapterForm.status || 'DRAFT'} onChange={(e) => setChapterForm({ ...chapterForm, status: e.target.value })}>
-                    {Object.entries(CHAPTER_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    {Object.entries(CHAPTER_LABELS)
+                      .filter(([value]) => !['REVIEWED', 'PUBLISHED'].includes(value) || chapterForm.status === value)
+                      .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </Field>
               </div>
