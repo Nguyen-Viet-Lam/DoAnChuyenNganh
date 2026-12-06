@@ -28,7 +28,6 @@ npm-debug.log*
 
 # Local UI audit artifacts
 .taste-skill/
-docs/demo-live-report.md
 
 # Database
 *.sqlite3
