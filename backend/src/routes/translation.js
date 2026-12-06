@@ -23,6 +23,7 @@ const {
 const { refreshChapter, summarizeSegments } = require('../services/chapterStateService');
 const { runQaForChapter } = require('../services/qaService');
 const { canAccessWorkspace, canManageContent } = require('../utils/permissions');
+const { prepareTranslatedText } = require('../utils/textNormalization');
 
 const router = express.Router();
 
@@ -68,17 +69,20 @@ async function markBatchProcessing(segments) {
 }
 
 async function saveTranslatedBatch(segments, translatedTexts, userId, chapterId, logUsage = true, metadata = {}) {
+  const normalizedTexts = translatedTexts.map(prepareTranslatedText);
+  const normalizedLocalCandidates = metadata.localCandidates?.map(prepareTranslatedText);
+  const normalizedGeminiCandidates = metadata.geminiCandidates?.map(prepareTranslatedText);
   const ops = segments.map((segment, index) => (
     prisma.chapterSegment.update({
       where: { id: segment.id },
       data: {
-        translatedText: translatedTexts[index],
+        translatedText: normalizedTexts[index],
         status: 'COMPLETED',
         needsReview: Boolean(metadata.needsReview),
         errorMessage: null,
         translationSource: metadata.source || undefined,
-        localCandidate: metadata.localCandidates?.[index] || undefined,
-        geminiCandidate: metadata.geminiCandidates?.[index] || undefined,
+        localCandidate: normalizedLocalCandidates?.[index] || undefined,
+        geminiCandidate: normalizedGeminiCandidates?.[index] || undefined,
         qualityScore: metadata.evaluations?.[index]?.score,
         qualityDetails: metadata.evaluations?.[index] || undefined,
       },
@@ -121,14 +125,23 @@ async function translateSegment(segment, chapter, userId, style) {
       segment.originalText,
       chapter.novel.sourceLanguage
     );
-    const translated = await translateChapterText({
-      text: segment.originalText,
-      sourceLang: chapter.novel.sourceLanguage,
-      targetLang: chapter.novel.targetLanguage,
-      style,
-      context: `Truyện: ${chapter.novel.title}. ${chapter.novel.description || ''}`,
-      glossary: relevantGlossary,
-    });
+    let translated;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const raw = await translateChapterText({
+          text: segment.originalText,
+          sourceLang: chapter.novel.sourceLanguage,
+          targetLang: chapter.novel.targetLanguage,
+          style,
+          context: `Truyện: ${chapter.novel.title}. ${chapter.novel.description || ''}`,
+          glossary: relevantGlossary,
+        });
+        translated = prepareTranslatedText(raw);
+        break;
+      } catch (error) {
+        if (error.code !== 'INVALID_TRANSLATION_TEXT' || attempt === 1) throw error;
+      }
+    }
     await saveTranslatedBatch([segment], [translated], userId, chapter.id, true, {
       source: 'GEMINI',
       geminiCandidates: [translated],
@@ -151,14 +164,23 @@ async function translateGeminiBatch(segments, chapter, userId, style) {
   );
 
   try {
-    const translatedList = await translateSegmentBatch({
-      segments,
-      sourceLang: chapter.novel.sourceLanguage,
-      targetLang: chapter.novel.targetLanguage,
-      style,
-      context: `Truyện: ${chapter.novel.title}. ${chapter.novel.description || ''}`,
-      glossary: relevantGlossary,
-    });
+    let translatedList;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const rawList = await translateSegmentBatch({
+          segments,
+          sourceLang: chapter.novel.sourceLanguage,
+          targetLang: chapter.novel.targetLanguage,
+          style,
+          context: `Truyện: ${chapter.novel.title}. ${chapter.novel.description || ''}`,
+          glossary: relevantGlossary,
+        });
+        translatedList = rawList.map(prepareTranslatedText);
+        break;
+      } catch (error) {
+        if (error.code !== 'INVALID_TRANSLATION_TEXT' || attempt === 1) throw error;
+      }
+    }
     await saveTranslatedBatch(segments, translatedList, userId, chapter.id, true, {
       source: 'GEMINI',
       geminiCandidates: translatedList,
@@ -252,7 +274,8 @@ router.get('/chapters/:id/segments', authenticate, async (req, res) => {
  * - mode='local': chạy 100% qua Python Local Worker
  */
 router.post('/chapters/:id/translate', authenticate, async (req, res) => {
-  const { style = 'natural', resegment = false, mode = 'gemini', qualityProfile = 'balanced' } = req.body || {};
+  const { style: requestedStyle = 'natural', resegment = false, mode = 'gemini', qualityProfile = 'balanced' } = req.body || {};
+  const style = requestedStyle === 'literary' ? 'natural' : requestedStyle;
   if (!STYLE_GUIDES[style]) {
     return res.status(400).json({ message: `Phong cách không hợp lệ. Chọn: ${Object.keys(STYLE_GUIDES).join(', ')}` });
   }
@@ -345,13 +368,13 @@ router.post('/chapters/:id/translate', authenticate, async (req, res) => {
     if (localSegments.length > 0) {
       await markBatchProcessing(localSegments);
       try {
-        const localOutputs = await translateWithLocalAi({
+        const localOutputs = (await translateWithLocalAi({
           segments: localSegments,
           sourceLang: chapter.novel.sourceLanguage,
           targetLang: chapter.novel.targetLanguage,
           style,
           glossary: chapter.novel.glossaryTerms || [],
-        });
+        })).map(prepareTranslatedText);
         if (mode === 'hybrid') {
           const gate = partitionByQuality(localSegments, localOutputs, {
             profile: qualityProfile,
@@ -463,7 +486,8 @@ router.post('/chapters/:id/translate', authenticate, async (req, res) => {
 
 // Dịch lại một đoạn được chọn
 router.post('/segments/:id/retranslate', authenticate, async (req, res) => {
-  const { style } = req.body || {};
+  const requestedStyle = req.body?.style;
+  const style = requestedStyle === 'literary' ? 'natural' : requestedStyle;
   if (style && !STYLE_GUIDES[style]) {
     return res.status(400).json({ message: 'Phong cách dịch không hợp lệ' });
   }
