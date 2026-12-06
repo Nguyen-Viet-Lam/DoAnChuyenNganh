@@ -84,6 +84,8 @@ Khi backend đang chạy, có thể chạy smoke test không làm thay đổi d�
 Checklist bàn giao và kịch bản demo nằm tại [`docs/week-8-completion.md`](docs/week-8-completion.md).
 Hướng dẫn triển khai nằm tại [`docs/deployment.md`](docs/deployment.md), checklist nghiệm thu cuối tại [`docs/final-acceptance.md`](docs/final-acceptance.md).
 Báo cáo tuần hoàn thiện nằm tại [`docs/week-9-finalization.md`](docs/week-9-finalization.md).
+Nhật ký khai báo sử dụng AI nằm tại [`docs/ai-usage-log.md`](docs/ai-usage-log.md).
+Tài liệu giải trình kiến trúc, input/output và giới hạn AI nằm tại [`docs/ai-architecture-and-defense.md`](docs/ai-architecture-and-defense.md).
 
 ## Biến môi trường quan trọng
 
