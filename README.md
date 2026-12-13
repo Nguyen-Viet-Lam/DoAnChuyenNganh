@@ -86,6 +86,8 @@ Hướng dẫn triển khai nằm tại [`docs/deployment.md`](docs/deployment.m
 Báo cáo tuần hoàn thiện nằm tại [`docs/week-9-finalization.md`](docs/week-9-finalization.md).
 Nhật ký khai báo sử dụng AI nằm tại [`docs/ai-usage-log.md`](docs/ai-usage-log.md).
 Tài liệu giải trình kiến trúc, input/output và giới hạn AI nằm tại [`docs/ai-architecture-and-defense.md`](docs/ai-architecture-and-defense.md).
+Kế hoạch chuẩn bị dữ liệu và lệnh huấn luyện có chốt xác nhận nằm tại [`docs/week-9-ai-training-prep.md`](docs/week-9-ai-training-prep.md).
+Hướng dẫn chạy PostgreSQL, dữ liệu demo và Android Emulator nằm tại [`docs/local-and-android.md`](docs/local-and-android.md).
 
 ## Biến môi trường quan trọng
 
