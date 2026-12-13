@@ -23,6 +23,13 @@ function deriveChapterStatus(segments) {
   return 'DRAFT';
 }
 
+function getChapterMutationBlock(status) {
+  if (status === 'PUBLISHED') {
+    return 'Chương đã xuất bản. Hãy gỡ xuất bản trước khi chỉnh sửa hoặc dịch lại.';
+  }
+  return null;
+}
+
 async function refreshChapter(chapterId) {
   const segments = await prisma.chapterSegment.findMany({
     where: { chapterId },
@@ -42,4 +49,4 @@ async function refreshChapter(chapterId) {
   return { chapter, segments, summary: summarizeSegments(segments) };
 }
 
-module.exports = { deriveChapterStatus, refreshChapter, summarizeSegments };
+module.exports = { deriveChapterStatus, getChapterMutationBlock, refreshChapter, summarizeSegments };

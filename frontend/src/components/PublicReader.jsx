@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, BookOpen, ChevronLeft, Library, LoaderCircle, LogIn, Search,
 } from 'lucide-react';
 import { readerApi, readingProgressApi } from '../services/api';
+import { pushAppUrl, readAppUrl } from '../utils/urlState';
 
 const inputClass = 'min-h-11 w-full rounded-xl border border-[#3a4943] bg-[#18201d] px-4 text-sm text-[#e3e2da] placeholder-[#aeb9b3]/60 focus:border-[#9fc7b8] focus:outline-none focus:ring-1 focus:ring-[#9fc7b8]';
 
@@ -15,13 +16,57 @@ export default function PublicReader({ standalone = false, isAuthenticated = fal
   const [error, setError] = useState('');
   const [progressByNovel, setProgressByNovel] = useState({});
 
+  const syncReaderUrl = useCallback((novelId = null, chapterId = null, replace = false) => {
+    const baseParams = standalone ? { reader: '1' } : { view: 'reader' };
+    pushAppUrl({
+      ...baseParams,
+      ...(novelId ? { novel: novelId } : {}),
+      ...(chapterId ? { chapter: chapterId } : {}),
+    }, { replace });
+  }, [standalone]);
+
   useEffect(() => {
     let active = true;
-    readerApi.getNovels()
-      .then((response) => { if (active) setNovels(response.data.data || []); })
-      .catch((requestError) => { if (active) setError(requestError.response?.data?.message || 'Không thể tải thư viện đọc'); })
+    const initial = readAppUrl();
+    const tasks = [readerApi.getNovels()];
+    if (initial.novelId) tasks.push(readerApi.getNovel(initial.novelId));
+    if (initial.chapterId) tasks.push(readerApi.getChapter(initial.chapterId));
+    Promise.allSettled(tasks)
+      .then(([novelsRes, novelRes, chapterRes]) => {
+        if (!active) return;
+        if (novelsRes.status === 'fulfilled') setNovels(novelsRes.value.data.data || []);
+        else setError(novelsRes.reason?.response?.data?.message || 'Không thể tải thư viện đọc');
+        if (novelRes?.status === 'fulfilled') setSelectedNovel(novelRes.value.data.data);
+        if (chapterRes?.status === 'fulfilled') setSelectedChapter(chapterRes.value.data.data);
+      })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = async () => {
+      const next = readAppUrl();
+      if (!next.novelId) {
+        setSelectedNovel(null);
+        setSelectedChapter(null);
+        return;
+      }
+      try {
+        const novelRes = await readerApi.getNovel(next.novelId);
+        setSelectedNovel(novelRes.data.data);
+        if (next.chapterId) {
+          const chapRes = await readerApi.getChapter(next.chapterId);
+          setSelectedChapter(chapRes.data.data);
+        } else {
+          setSelectedChapter(null);
+        }
+      } catch {
+        setSelectedNovel(null);
+        setSelectedChapter(null);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   useEffect(() => {
@@ -68,6 +113,7 @@ export default function PublicReader({ standalone = false, isAuthenticated = fal
       const response = await readerApi.getNovel(novelId);
       setSelectedNovel(response.data.data);
       setSelectedChapter(null);
+      syncReaderUrl(novelId, null);
       window.scrollTo({ top: 0, behavior: 'auto' });
     } catch (requestError) {
       setError(requestError.response?.data?.message || 'Không thể tải thông tin truyện');
@@ -81,7 +127,9 @@ export default function PublicReader({ standalone = false, isAuthenticated = fal
     setError('');
     try {
       const response = await readerApi.getChapter(chapterId);
-      setSelectedChapter(response.data.data);
+      const loadedChapter = response.data.data;
+      setSelectedChapter(loadedChapter);
+      syncReaderUrl(loadedChapter.novel?.id || selectedNovel?.id, chapterId);
       window.setTimeout(() => {
         const maximum = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo({ top: maximum * (resumePercent / 100), behavior: 'auto' });
@@ -101,6 +149,7 @@ export default function PublicReader({ standalone = false, isAuthenticated = fal
       setSelectedNovel(novelResponse.data.data);
       const chapterResponse = await readerApi.getChapter(progress.chapterId);
       setSelectedChapter(chapterResponse.data.data);
+      syncReaderUrl(progress.novelId, progress.chapterId);
       window.setTimeout(() => {
         const maximum = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo({ top: maximum * (Number(progress.progressPercent) / 100), behavior: 'auto' });
@@ -119,9 +168,15 @@ export default function PublicReader({ standalone = false, isAuthenticated = fal
   };
 
   const goBack = () => {
-    if (selectedChapter) setSelectedChapter(null);
-    else if (selectedNovel) setSelectedNovel(null);
-    else onBack?.();
+    if (selectedChapter) {
+      setSelectedChapter(null);
+      syncReaderUrl(selectedNovel?.id, null);
+    } else if (selectedNovel) {
+      setSelectedNovel(null);
+      syncReaderUrl(null, null);
+    } else {
+      onBack?.();
+    }
   };
 
   return (
@@ -220,7 +275,7 @@ export default function PublicReader({ standalone = false, isAuthenticated = fal
                 const progress = progressByNovel[novel.id];
                 return (
                   <article key={novel.id} className="group flex min-h-64 flex-col rounded-2xl border border-[#3a4943] bg-[#212b27] p-4 text-left hover:-translate-y-0.5 hover:border-[#9fc7b8]/50">
-                    <button type="button" onClick={() => openNovel(novel.id)} className="flex flex-1 flex-col text-left">
+                    <button type="button" onClick={() => openNovel(novel.id)} className="flex w-full flex-1 flex-col rounded-xl bg-[#212b27] text-left text-[#e3e2da]">
                       <div className="aspect-[16/10] w-full overflow-hidden rounded-xl bg-[#18201d]">
                         {novel.coverUrl ? <img src={novel.coverUrl} alt={`Bìa truyện ${novel.title}`} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" /> : <div className="flex h-full items-center justify-center"><BookOpen className="h-8 w-8 text-[#9fc7b8]" /></div>}
                       </div>

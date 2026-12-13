@@ -2,7 +2,11 @@ const express = require('express');
 const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
 const { canEditNovel } = require('../utils/permissions');
-const { refreshChapter, summarizeSegments } = require('../services/chapterStateService');
+const {
+  getChapterMutationBlock,
+  refreshChapter,
+  summarizeSegments,
+} = require('../services/chapterStateService');
 const { listQaIssues, runQaForChapter } = require('../services/qaService');
 
 const router = express.Router();
@@ -103,10 +107,18 @@ router.get('/chapters/:id/editor', authenticate, async (req, res) => {
   }
 });
 
-// 2. Chỉnh sửa trực tiếp bản dịch của một đoạn (Hỗ trợ Auto-save nháp)
+// 2. Chỉnh sửa trực tiếp bản dịch của một đoạn (Hỗ trợ Auto-save nháp + Optimistic Lock)
 router.put('/segments/:id', authenticate, async (req, res) => {
   const { id } = req.params;
-  const { translatedText, needsReview } = req.body;
+  const { translatedText, needsReview, expectedUpdatedAt } = req.body;
+
+  let expectedDate = null;
+  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && expectedUpdatedAt !== '') {
+    expectedDate = new Date(expectedUpdatedAt);
+    if (Number.isNaN(expectedDate.getTime())) {
+      return res.status(400).json({ message: 'Giá trị expectedUpdatedAt không hợp lệ' });
+    }
+  }
 
   try {
     const segment = await prisma.chapterSegment.findUnique({
@@ -125,6 +137,8 @@ router.put('/segments/:id', authenticate, async (req, res) => {
     if (!canEditNovel(segment.chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền chỉnh sửa đoạn này' });
     }
+    const mutationBlock = getChapterMutationBlock(segment.chapter.status);
+    if (mutationBlock) return res.status(409).json({ message: mutationBlock });
 
     const updateData = {};
     if (translatedText !== undefined) {
@@ -140,11 +154,27 @@ router.put('/segments/:id', authenticate, async (req, res) => {
       updateData.needsReview = Boolean(needsReview);
     }
 
-    const updated = await prisma.chapterSegment.update({
-      where: { id },
-      data: updateData,
-    });
+    if (expectedDate) {
+      const updatedCount = await prisma.chapterSegment.updateMany({
+        where: { id, updatedAt: expectedDate },
+        data: updateData,
+      });
+      if (updatedCount.count === 0) {
+        const latest = await prisma.chapterSegment.findUnique({ where: { id } });
+        return res.status(409).json({
+          code: 'SEGMENT_CONFLICT',
+          message: 'Đoạn này vừa được cập nhật ở nơi khác. Đã tải bản mới nhất để tránh ghi đè.',
+          data: latest,
+        });
+      }
+    } else {
+      await prisma.chapterSegment.update({
+        where: { id },
+        data: updateData,
+      });
+    }
 
+    const updated = await prisma.chapterSegment.findUnique({ where: { id } });
     const state = await refreshChapter(segment.chapterId);
     const qa = await runQaForChapter(segment.chapterId);
 
@@ -181,6 +211,8 @@ router.put('/segments/:id/toggle-review', authenticate, async (req, res) => {
     if (!canEditNovel(segment.chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền thao tác' });
     }
+    const mutationBlock = getChapterMutationBlock(segment.chapter.status);
+    if (mutationBlock) return res.status(409).json({ message: mutationBlock });
 
     const updated = await prisma.chapterSegment.update({
       where: { id },
@@ -217,6 +249,8 @@ router.post('/chapters/:id/complete-review', authenticate, async (req, res) => {
     if (!canEditNovel(chapter.novel, req.user)) {
       return res.status(403).json({ message: 'Bạn không có quyền duyệt chương này' });
     }
+    const mutationBlock = getChapterMutationBlock(chapter.status);
+    if (mutationBlock) return res.status(409).json({ message: mutationBlock });
 
     const segments = chapter.segments || [];
     if (segments.length === 0) {

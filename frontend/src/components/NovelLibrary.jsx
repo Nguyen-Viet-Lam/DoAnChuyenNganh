@@ -4,6 +4,7 @@ import {
   LoaderCircle, Pencil, Plus, Search, Trash2, Upload,
 } from 'lucide-react';
 import { chapterApi, genreApi, novelApi } from '../services/api';
+import { splitChaptersFromTxt } from '../utils/txtChapters';
 
 const EMPTY_NOVEL = {
   title: '', originalTitle: '', author: '', description: '', coverUrl: '', sourceLanguage: 'zh', targetLanguage: 'vi', status: 'DRAFT', visibility: 'PRIVATE', genreIds: [],
@@ -52,6 +53,7 @@ export default function NovelLibrary({ onOpenEditor, onNotify }) {
   const [saving, setSaving] = useState(false);
   const [movingChapterId, setMovingChapterId] = useState(null);
   const [publishingChapterId, setPublishingChapterId] = useState(null);
+  const [detectedChapters, setDetectedChapters] = useState([]);
 
   const loadNovels = useCallback(async () => {
     setLoading(true);
@@ -207,12 +209,22 @@ export default function NovelLibrary({ onOpenEditor, onNotify }) {
         return;
       }
       const fileTitle = file.name.replace(/\.txt$/i, '').replace(/[_-]+/g, ' ').trim();
+      const splitChapters = !chapterForm?.id ? splitChaptersFromTxt(content, fileTitle) : [];
+      if (splitChapters.length >= 2) {
+        setDetectedChapters(splitChapters.slice(0, 50));
+      } else {
+        setDetectedChapters([]);
+      }
       setChapterForm((current) => ({
         ...current,
-        title: current.title || fileTitle,
+        title: current.title || splitChapters[0]?.title || fileTitle,
         originalContent: content.replace(/^\uFEFF/, ''),
       }));
-      onNotify(`Đã nhập ${file.name}`);
+      onNotify(
+        splitChapters.length >= 2
+          ? `Đã đọc ${file.name} (phát hiện ${Math.min(splitChapters.length, 50)} chương)`
+          : `Đã nhập ${file.name}`
+      );
     } catch {
       onNotify('Không thể đọc file TXT. Hãy lưu file bằng UTF-8 rồi thử lại.', 'error');
     }
@@ -276,7 +288,7 @@ export default function NovelLibrary({ onOpenEditor, onNotify }) {
           </div>
           {canManageContent && <button
             type="button"
-            onClick={() => setChapterForm({ ...EMPTY_CHAPTER })}
+            onClick={() => { setDetectedChapters([]); setChapterForm({ ...EMPTY_CHAPTER }); }}
             className="min-h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-[#9fc7b8] px-5 text-sm font-semibold text-[#18201d] hover:bg-[#b8dacd] active:translate-y-px"
           >
             <FilePlus2 className="w-4 h-4" /> Tạo chương mới
@@ -375,8 +387,45 @@ export default function NovelLibrary({ onOpenEditor, onNotify }) {
         )}
 
         {chapterForm && (
-          <Modal title={chapterForm.id ? 'Chỉnh sửa chương' : 'Tạo chương mới'} onClose={() => setChapterForm(null)}>
+          <Modal title={chapterForm.id ? 'Chỉnh sửa chương' : 'Tạo chương mới'} onClose={() => { setDetectedChapters([]); setChapterForm(null); }}>
             <form onSubmit={saveChapter} className="p-6 space-y-5">
+              {detectedChapters.length >= 2 && !chapterForm.id && (
+                <div className="flex flex-col gap-3 rounded-xl border border-[#9fc7b8]/35 bg-[#18201d] p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="text-xs text-[#e3e2da]">
+                    <p className="font-semibold text-[#9fc7b8]">Phát hiện {detectedChapters.length} chương trong file TXT</p>
+                    <p className="mt-1 text-[#aeb9b3]">Có thể tách thành {detectedChapters.length} chương riêng hoặc giữ nguyên làm 1 chương.</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      setSaving(true);
+                      try {
+                        for (const item of detectedChapters) {
+                          await chapterApi.createChapter(selectedNovel.id, {
+                            title: item.title,
+                            originalContent: item.originalContent,
+                            status: 'DRAFT',
+                          });
+                        }
+                        const count = detectedChapters.length;
+                        setDetectedChapters([]);
+                        setChapterForm(null);
+                        await loadChapters(selectedNovel);
+                        await loadNovels();
+                        onNotify(`Đã nhập hàng loạt ${count} chương từ file TXT`);
+                      } catch (error) {
+                        onNotify(error.response?.data?.message || 'Lỗi khi nhập hàng loạt chương', 'error');
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    className="min-h-10 shrink-0 rounded-lg bg-[#9fc7b8] px-4 text-xs font-semibold text-[#18201d] hover:bg-[#b8dacd] disabled:opacity-60"
+                  >
+                    Nhập {detectedChapters.length} chương
+                  </button>
+                </div>
+              )}
               <div className="grid sm:grid-cols-[140px_1fr] gap-4">
                 <Field label="Số chương">
                   <input className={inputClass} type="number" min="1" value={chapterForm.chapterNumber} onChange={(e) => setChapterForm({ ...chapterForm, chapterNumber: e.target.value })} placeholder="Tự động" />

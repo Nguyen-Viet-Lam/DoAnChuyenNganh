@@ -63,6 +63,7 @@ export default function EditorHeader({
   onQualityProfileChange,
   capabilities,
   usage,
+  readOnly = false,
   onBack,
 }) {
   const statusLabel = STATUS_LABELS[chapter?.status] || STATUS_LABELS.DRAFT;
@@ -98,13 +99,13 @@ export default function EditorHeader({
           {usage && <span className="editor-ai-usage" title={`${usage.used}/${usage.limit} lượt đã dùng hôm nay`}>
             AI {usage.remaining}/{usage.limit}
           </span>}
-          <button type="button" disabled={isTranslating} onClick={onTranslateChapter} className="editor-action editor-action--translate">
+          <button type="button" disabled={isTranslating || readOnly} onClick={onTranslateChapter} title={readOnly ? 'Gỡ xuất bản trước khi dịch lại' : undefined} className="editor-action editor-action--translate">
             <Sparkles className={`h-4 w-4 ${isTranslating ? 'animate-spin' : ''}`} />
             {isTranslating ? 'Đang dịch' : 'Dịch tiếp'}
           </button>
-          <button type="button" disabled={isCompleting || chapter?.status === 'REVIEWED'} onClick={onCompleteReview} className="editor-action editor-action--primary">
+          <button type="button" disabled={isCompleting || chapter?.status === 'REVIEWED' || readOnly} onClick={onCompleteReview} className="editor-action editor-action--primary">
             <CheckCircle2 className="h-4 w-4" />
-            {chapter?.status === 'REVIEWED' ? 'Đã duyệt' : 'Duyệt chương'}
+            {readOnly ? 'Đã xuất bản' : chapter?.status === 'REVIEWED' ? 'Đã duyệt' : 'Duyệt chương'}
           </button>
         </div>
       </div>
@@ -121,7 +122,7 @@ export default function EditorHeader({
         <div className="editor-settings">
           <label>
             <span className="sr-only">Chế độ dịch</span>
-            <select value={translationMode} onChange={(event) => onTranslationModeChange?.(event.target.value)} disabled={isTranslating}>
+            <select value={translationMode} onChange={(event) => onTranslationModeChange?.(event.target.value)} disabled={isTranslating || readOnly}>
               {(capabilities?.modes || ['gemini', 'hybrid', 'local']).map((mode) => <option key={mode} value={mode}>{MODE_LABELS[mode] || mode}</option>)}
             </select>
             <ChevronDown className="h-3.5 w-3.5" />
@@ -129,14 +130,14 @@ export default function EditorHeader({
           {translationMode === 'hybrid' && <label>
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span className="sr-only">Ngưỡng chất lượng</span>
-            <select value={qualityProfile} onChange={(event) => onQualityProfileChange?.(event.target.value)} disabled={isTranslating}>
+            <select value={qualityProfile} onChange={(event) => onQualityProfileChange?.(event.target.value)} disabled={isTranslating || readOnly}>
               {Object.entries(QUALITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
             <ChevronDown className="h-3.5 w-3.5" />
           </label>}
           <label>
             <span className="sr-only">Phong cách dịch</span>
-            <select value={translationStyle} onChange={(event) => onTranslationStyleChange(event.target.value)} disabled={isTranslating}>
+            <select value={translationStyle} onChange={(event) => onTranslationStyleChange(event.target.value)} disabled={isTranslating || readOnly}>
               {styles.map((style) => <option key={style} value={style}>{STYLE_LABELS[style] || style}</option>)}
             </select>
             <ChevronDown className="h-3.5 w-3.5" />

@@ -4,8 +4,20 @@ const { authenticate } = require('../middleware/auth');
 const { testGeminiConnection, translateChapterText } = require('../services/geminiService');
 const { getLocalAiStatus } = require('../services/localAiService');
 const { buildDataset } = require('../utils/trainingDataset');
+const { validateQuickTranslation } = require('../utils/validation');
 
 const router = express.Router();
+const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT) || 30;
+
+async function usedToday(userId) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  return prisma.aiUsageLog.count({ where: { userId, createdAt: { gte: start } } });
+}
+
+async function recordUsage(userId, success) {
+  await prisma.aiUsageLog.create({ data: { userId, success } }).catch(() => undefined);
+}
 
 // Kiểm tra kết nối Gemini API
 router.get('/test-connection', authenticate, async (req, res) => {
@@ -79,21 +91,23 @@ router.get('/dataset/export', authenticate, async (req, res) => {
 
 // Thử nghiệm dịch nhanh một đoạn văn bản
 router.post('/quick-translate', authenticate, async (req, res) => {
-  const { text, sourceLang = 'zh', targetLang = 'vi', context } = req.body;
-
-  if (!text) {
-    return res.status(400).json({ message: 'Vui lòng cung cấp văn bản cần dịch (text)' });
-  }
+  const validation = validateQuickTranslation(req.body || {});
+  if (validation.error) return res.status(400).json({ message: validation.error });
 
   try {
-    const translated = await translateChapterText({ text, sourceLang, targetLang, context });
+    if ((await usedToday(req.user.sub)) >= DAILY_LIMIT) {
+      return res.status(429).json({ message: `Đã đạt giới hạn ${DAILY_LIMIT} lượt gọi AI trong ngày` });
+    }
+    const translated = await translateChapterText(validation);
+    await recordUsage(req.user.sub, true);
     return res.json({
-      original: text,
-      sourceLanguage: sourceLang,
-      targetLanguage: targetLang,
+      original: validation.text,
+      sourceLanguage: validation.sourceLang,
+      targetLanguage: validation.targetLang,
       translated,
     });
   } catch (error) {
+    await recordUsage(req.user.sub, false);
     return res.status(500).json({
       message: 'Lỗi khi thực hiện dịch thuật AI',
     });

@@ -1,6 +1,7 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const DEV_API_URL = `http://${window.location.hostname || 'localhost'}:5000/api`;
+const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? DEV_API_URL : 'http://localhost:5000/api');
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -39,8 +40,9 @@ api.interceptors.response.use(
 export const editorApi = {
   // Lấy dữ liệu chương & các đoạn phục vụ editor
   getChapterEditor: (chapterId) => api.get(`/editor/chapters/${chapterId}/editor`),
+  getChapterSegments: (chapterId) => api.get(`/chapters/${chapterId}/segments`),
 
-  // Cập nhật bản dịch của đoạn (Auto-save)
+  // Cập nhật bản dịch của đoạn (Auto-save + Optimistic Lock)
   updateSegment: (segmentId, data) => api.put(`/editor/segments/${segmentId}`, data),
 
   // Bật/tắt đánh dấu cần xem lại
@@ -56,8 +58,8 @@ export const editorApi = {
   getQa: (chapterId) => api.get(`/editor/chapters/${chapterId}/qa`),
   ignoreQaIssue: (issueId) => api.put(`/editor/qa-issues/${issueId}/ignore`),
   restoreQaIssue: (issueId) => api.put(`/editor/qa-issues/${issueId}/restore`),
-  translateChapter: (chapterId, style = 'natural', resegment = false, mode = 'gemini') => (
-    api.post(`/chapters/${chapterId}/translate`, { style, resegment, mode })
+  translateChapter: (chapterId, style = 'natural', resegment = false, mode = 'gemini', qualityProfile = 'balanced', async = true) => (
+    api.post(`/chapters/${chapterId}/translate`, { style, resegment, mode, qualityProfile, async })
   ),
 };
 

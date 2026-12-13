@@ -11,6 +11,7 @@ export default function SegmentRow({
   isRetranslating,
   issues = [],
   highlighted = false,
+  readOnly = false,
 }) {
   const [text, setText] = useState(segment.translatedText || '');
   const debounceTimer = useRef(null);
@@ -26,6 +27,7 @@ export default function SegmentRow({
   }, []);
 
   const saveNow = async () => {
+    if (readOnly) return;
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
     debounceTimer.current = null;
     if (text !== (segment.translatedText || '')) {
@@ -118,6 +120,7 @@ export default function SegmentRow({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                disabled={readOnly}
                 onClick={() => onToggleReview(segment.id)}
                 title={segment.needsReview ? 'Bỏ đánh dấu xem lại' : 'Đánh dấu cần xem lại'}
                 aria-label={segment.needsReview ? 'Bỏ đánh dấu xem lại' : 'Đánh dấu cần xem lại'}
@@ -132,7 +135,7 @@ export default function SegmentRow({
               </button>
               <button
                 type="button"
-                disabled={isRetranslating}
+                disabled={isRetranslating || readOnly}
                 onClick={handleRetranslate}
                 title="Lưu bản nháp rồi dịch lại đoạn này bằng AI"
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#9fc7b8]/30 bg-[#18201d] px-3 text-xs font-medium text-[#9fc7b8] transition-colors hover:bg-[#9fc7b8]/15 disabled:opacity-50"
@@ -148,6 +151,7 @@ export default function SegmentRow({
             value={text}
             onChange={handleChange}
             onBlur={saveNow}
+            readOnly={readOnly}
             placeholder="Nhập hoặc chờ AI tạo bản dịch..."
             aria-label={`Bản dịch đoạn ${segment.orderIndex + 1}`}
             className="editor-translation-input w-full resize-y rounded-xl border p-3.5 text-sm leading-7 transition-all focus:outline-none"
@@ -161,12 +165,12 @@ export default function SegmentRow({
               </div>
               <div className="mt-2 flex flex-wrap gap-2">
                 {segment.localCandidate && (
-                  <button type="button" onClick={() => applyCandidate(segment.localCandidate)} className="min-h-9 rounded-lg border border-[#3a4943] bg-[#18201d] px-3 text-xs font-medium text-[#e3e2da] hover:border-[#9fc7b8]/40">
+                  <button type="button" disabled={readOnly} onClick={() => applyCandidate(segment.localCandidate)} className="min-h-9 rounded-lg border border-[#3a4943] bg-[#18201d] px-3 text-xs font-medium text-[#e3e2da] hover:border-[#9fc7b8]/40 disabled:opacity-50">
                     Dùng bản Local
                   </button>
                 )}
                 {segment.geminiCandidate && (
-                  <button type="button" onClick={() => applyCandidate(segment.geminiCandidate)} className="min-h-9 rounded-lg border border-[#9fc7b8]/30 bg-[#26362d] px-3 text-xs font-medium text-[#b8dacd] hover:border-[#9fc7b8]/55">
+                  <button type="button" disabled={readOnly} onClick={() => applyCandidate(segment.geminiCandidate)} className="min-h-9 rounded-lg border border-[#9fc7b8]/30 bg-[#26362d] px-3 text-xs font-medium text-[#b8dacd] hover:border-[#9fc7b8]/55 disabled:opacity-50">
                     Dùng bản Gemini
                   </button>
                 )}

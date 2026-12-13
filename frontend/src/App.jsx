@@ -9,12 +9,11 @@ import CollaborationDashboard from './components/CollaborationDashboard';
 import PublicReader from './components/PublicReader';
 import WorkspaceDashboard from './components/WorkspaceDashboard';
 import { authApi } from './services/api';
+import { pushAppUrl, readAppUrl } from './utils/urlState';
 
 export default function App() {
-  const [view, setView] = useState(() => (
-    new URLSearchParams(window.location.search).has('reader') ? 'reader' : 'library'
-  ));
-  const [selectedChapterId, setSelectedChapterId] = useState(null);
+  const [view, setView] = useState(() => readAppUrl().view);
+  const [selectedChapterId, setSelectedChapterId] = useState(() => readAppUrl().chapterId);
   const [user, setUser] = useState(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAccountOpen, setIsAccountOpen] = useState(false);
@@ -47,23 +46,44 @@ export default function App() {
     return () => window.removeEventListener('novelverse:session-expired', handleExpired);
   }, [notify]);
 
+  useEffect(() => {
+    const handlePopState = () => {
+      const urlState = readAppUrl();
+      setSelectedChapterId(urlState.chapterId);
+      setView(urlState.view);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const handleLogout = async () => {
-    try { await authApi.logout(); } catch { /* JWT logout is client-side. */ }
+    try { await authApi.logout(); } catch { /* Best-effort server token revocation. */ }
     localStorage.removeItem('token');
     setUser(null);
     setSelectedChapterId(null);
     setView('library');
+    pushAppUrl({});
   };
 
-  const openEditor = (chapterId) => {
-    setSelectedChapterId(chapterId);
-    setView('editor');
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  };
+  const navigateWorkspace = useCallback((nextView, chapterId = null) => {
+    if (nextView === 'editor' && chapterId) {
+      setSelectedChapterId(chapterId);
+      setView('editor');
+      pushAppUrl({ view: 'editor', chapter: chapterId });
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
+    setView(nextView);
+    if (nextView !== 'editor') {
+      pushAppUrl({ view: nextView });
+    }
+  }, []);
+
+  const openEditor = (chapterId) => navigateWorkspace('editor', chapterId);
 
   const goToLibrary = () => {
-    setView('library');
     setSelectedChapterId(null);
+    navigateWorkspace('library');
   };
 
   if (checkingAuth) {
@@ -83,7 +103,7 @@ export default function App() {
             onClose={() => setIsAuthOpen(false)}
             onAuthSuccess={(userData) => { setUser(userData); setView('reader'); }}
           />
-          <PublicReader standalone onBack={() => setView('library')} onLogin={() => setIsAuthOpen(true)} />
+          <PublicReader standalone onBack={() => { setView('library'); pushAppUrl({}); }} onLogin={() => setIsAuthOpen(true)} />
         </>
       );
     }
@@ -92,14 +112,20 @@ export default function App() {
         <AuthModal
           isOpen={isAuthOpen}
           onClose={() => setIsAuthOpen(false)}
-          onAuthSuccess={(userData) => { setUser(userData); setView('library'); }}
+          onAuthSuccess={(userData) => {
+            setUser(userData);
+            const current = readAppUrl();
+            const targetView = current.view === 'editor' && !current.chapterId ? 'library' : current.view;
+            setView(targetView);
+            pushAppUrl({ view: targetView, ...(current.chapterId ? { chapter: current.chapterId } : {}) }, { replace: true });
+          }}
         />
         {toast && (
           <div role="status" className={`fixed bottom-5 right-5 z-[70] max-w-sm rounded-lg border px-4 py-3 text-sm font-medium shadow-2xl ${toast.type === 'error' ? 'border-rose-500/40 bg-[#3a2226] text-rose-200' : 'border-[#9fc7b8]/40 bg-[#212b27] text-[#e3e2da]'}`}>
             {toast.message}
           </div>
         )}
-        <LandingPage onOpenAuth={() => setIsAuthOpen(true)} onOpenReader={() => setView('reader')} />
+        <LandingPage onOpenAuth={() => setIsAuthOpen(true)} onOpenReader={() => { setView('reader'); pushAppUrl({ reader: '1' }); }} />
       </>
     );
   }
@@ -124,21 +150,21 @@ export default function App() {
           <div className="hidden items-center gap-1 rounded-xl border border-[#3a4943] bg-[#212b27] p-1 text-xs sm:flex">
             <button
               type="button"
-              onClick={() => setView('dashboard')}
+              onClick={() => navigateWorkspace('dashboard')}
               className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 font-medium transition-colors ${view === 'dashboard' ? 'bg-[#9fc7b8] text-[#18201d]' : 'text-[#aeb9b3] hover:text-[#e3e2da]'}`}
             >
               <LayoutDashboard className="h-3.5 w-3.5" /> Tổng quan
             </button>
             <button
               type="button"
-              onClick={() => setView('reader')}
+              onClick={() => navigateWorkspace('reader')}
               className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 font-medium transition-colors ${view === 'reader' ? 'bg-[#9fc7b8] text-[#18201d]' : 'text-[#aeb9b3] hover:text-[#e3e2da]'}`}
             >
               <Glasses className="h-3.5 w-3.5" /> Đọc truyện
             </button>
             <button
               type="button"
-              onClick={() => setView('collaboration')}
+              onClick={() => navigateWorkspace('collaboration')}
               className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 font-medium transition-colors ${view === 'collaboration' ? 'bg-[#9fc7b8] text-[#18201d]' : 'text-[#aeb9b3] hover:text-[#e3e2da]'}`}
             >
               <UsersRound className="h-3.5 w-3.5" /> Cộng tác
@@ -153,7 +179,7 @@ export default function App() {
             <button
               type="button"
               disabled={!selectedChapterId}
-              onClick={() => selectedChapterId && setView('editor')}
+              onClick={() => selectedChapterId && openEditor(selectedChapterId)}
               className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 font-medium transition-colors disabled:opacity-35 ${view === 'editor' ? 'bg-[#9fc7b8] text-[#18201d]' : 'text-[#aeb9b3] hover:text-[#e3e2da]'}`}
             >
               <BookOpen className="h-3.5 w-3.5" /> Biên tập
@@ -200,21 +226,21 @@ export default function App() {
         {view !== 'editor' && <div className="wrap flex items-center gap-1 overflow-x-auto pt-4 sm:hidden" aria-label="Điều hướng nhanh">
           <button
             type="button"
-            onClick={() => setView('dashboard')}
+            onClick={() => navigateWorkspace('dashboard')}
             className={`inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium ${view === 'dashboard' ? 'border-[#9fc7b8] bg-[#9fc7b8] text-[#18201d]' : 'border-[#3a4943] bg-[#212b27] text-[#aeb9b3]'}`}
           >
             <LayoutDashboard className="h-3.5 w-3.5" /> Tổng quan
           </button>
           <button
             type="button"
-            onClick={() => setView('reader')}
+            onClick={() => navigateWorkspace('reader')}
             className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium ${view === 'reader' ? 'border-[#9fc7b8] bg-[#9fc7b8] text-[#18201d]' : 'border-[#3a4943] bg-[#212b27] text-[#aeb9b3]'}`}
           >
             <Glasses className="h-3.5 w-3.5" /> Đọc
           </button>
           <button
             type="button"
-            onClick={() => setView('collaboration')}
+            onClick={() => navigateWorkspace('collaboration')}
             className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium ${view === 'collaboration' ? 'border-[#9fc7b8] bg-[#9fc7b8] text-[#18201d]' : 'border-[#3a4943] bg-[#212b27] text-[#aeb9b3]'}`}
           >
             <UsersRound className="h-3.5 w-3.5" /> Cộng tác
@@ -229,7 +255,7 @@ export default function App() {
           <button
             type="button"
             disabled={!selectedChapterId}
-            onClick={() => selectedChapterId && setView('editor')}
+            onClick={() => selectedChapterId && openEditor(selectedChapterId)}
             className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium disabled:opacity-35 ${view === 'editor' ? 'border-[#9fc7b8] bg-[#9fc7b8] text-[#18201d]' : 'border-[#3a4943] bg-[#212b27] text-[#aeb9b3]'}`}
           >
             <BookOpen className="h-3.5 w-3.5" /> Biên tập
@@ -243,7 +269,7 @@ export default function App() {
         ) : view === 'collaboration' ? (
           <CollaborationDashboard onOpenEditor={openEditor} onNotify={notify} />
         ) : view === 'dashboard' ? (
-          <WorkspaceDashboard user={user} onOpenEditor={openEditor} onOpenReader={() => setView('reader')} />
+          <WorkspaceDashboard user={user} onOpenEditor={openEditor} onOpenReader={() => navigateWorkspace('reader')} />
         ) : (
           <NovelLibrary onOpenEditor={openEditor} onNotify={notify} />
         )}

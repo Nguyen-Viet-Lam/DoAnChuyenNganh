@@ -5,6 +5,8 @@ const TYPE_LABELS = {
   EMPTY_TRANSLATION: 'Bản dịch rỗng',
   TOO_SHORT: 'Bản dịch quá ngắn',
   GLOSSARY_MISMATCH: 'Sai thuật ngữ',
+  UNTRANSLATED_SOURCE: 'Còn sót chữ gốc',
+  NUMBER_MISMATCH: 'Thiếu/lệch số liệu',
 };
 
 export default function QaPanel({ qa, running, onRun, onJump, onIgnore, onRestore, onClose }) {

@@ -38,3 +38,17 @@ test('detects glossary mismatches and accepts the required translation', () => {
   assert.equal(inspectSegment(segment('Tiêu Viêm bước vào quảng trường.'), glossary, 'zh')
     .some((issue) => issue.type === 'GLOSSARY_MISMATCH'), false);
 });
+
+test('detects leftover CJK characters and missing numbers in translation', () => {
+  const issues = inspectSegment(
+    {
+      id: 'segment-3',
+      originalText: '第3层 có 1500 linh thạch ở 炎城.',
+      translatedText: 'Tầng ba có linh thạch ở Viêm Thành 炎城.',
+    },
+    [],
+    'zh'
+  );
+  assert.ok(issues.some((issue) => issue.type === 'UNTRANSLATED_SOURCE'));
+  assert.ok(issues.some((issue) => issue.type === 'NUMBER_MISMATCH'));
+});

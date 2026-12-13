@@ -82,6 +82,28 @@ function inspectSegment(segment, glossary, sourceLanguage, options = {}) {
     }
   }
 
+  if (translated && sourceLanguage === 'zh' && /[\u3400-\u9fff]{2,}/u.test(segment.translatedText || '')) {
+    issues.push({
+      type: 'UNTRANSLATED_SOURCE',
+      severity: 'WARNING',
+      message: 'Bản dịch vẫn còn cụm chữ Hán chưa được dịch sang tiếng Việt.',
+      glossaryTermId: null,
+    });
+  }
+
+  if (translated) {
+    const sourceNumbers = [...new Set((String(segment.originalText || '').match(/\d+(?:[.,]\d+)*/g) || []))];
+    const missingNumbers = sourceNumbers.filter((num) => !String(segment.translatedText || '').includes(num));
+    if (missingNumbers.length > 0) {
+      issues.push({
+        type: 'NUMBER_MISMATCH',
+        severity: 'WARNING',
+        message: `Số liệu gốc (${missingNumbers.slice(0, 3).join(', ')}) bị thiếu hoặc khác trong bản dịch.`,
+        glossaryTermId: null,
+      });
+    }
+  }
+
   return issues.map((issue) => ({ ...issue, fingerprint: fingerprintFor(issue, segment) }));
 }
 

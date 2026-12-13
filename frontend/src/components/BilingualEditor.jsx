@@ -36,7 +36,7 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   const [toast, setToast] = useState(null);
   const [styles, setStyles] = useState(SUPPORTED_TRANSLATION_STYLES);
   const [translationStyle, setTranslationStyle] = useState('natural');
-  const [translationMode, setTranslationMode] = useState('hybrid');
+  const [translationMode, setTranslationMode] = useState('gemini');
   const [qualityProfile, setQualityProfile] = useState('balanced');
   const [capabilities, setCapabilities] = useState({
     modes: ['gemini', 'hybrid', 'local'],
@@ -44,19 +44,33 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   });
   const [usage, setUsage] = useState(null);
   const saveQueues = useRef({});
+  const segmentVersionsRef = useRef({});
+  const pollTimerRef = useRef(null);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
     window.setTimeout(() => setToast(null), 3500);
   };
 
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
   const loadEditor = useCallback(async () => {
     setLoading(true);
     setLoadError('');
     try {
       const response = await editorApi.getChapterEditor(chapterId);
-      setData(response.data.data);
-      const storedStyle = response.data.data.chapter?.translationStyle;
+      const loaded = response.data.data;
+      setData(loaded);
+      segmentVersionsRef.current = Object.fromEntries(
+        (loaded.segments || []).map((segment) => [segment.id, segment.updatedAt])
+      );
+      setIsTranslating(loaded.chapter?.status === 'TRANSLATING');
+      const storedStyle = loaded.chapter?.translationStyle;
       setTranslationStyle(SUPPORTED_TRANSLATION_STYLES.includes(storedStyle) ? storedStyle : 'natural');
       const [stylesResult, usageResult, capabilitiesResult] = await Promise.allSettled([
         translationApi.getStyles(),
@@ -79,7 +93,44 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
     // Loading remote chapter data is the synchronization performed by this effect.
     // oxlint-disable-next-line react/set-state-in-effect
     loadEditor();
-  }, [loadEditor]);
+    return () => stopPolling();
+  }, [loadEditor, stopPolling]);
+
+  useEffect(() => {
+    if (!isTranslating) {
+      stopPolling();
+      return undefined;
+    }
+    stopPolling();
+    pollTimerRef.current = window.setInterval(async () => {
+      try {
+        const res = await editorApi.getChapterSegments(chapterId);
+        const { chapterStatus, progress, data: freshSegments } = res.data;
+        setData((previous) => ({
+          ...previous,
+          chapter: previous.chapter ? { ...previous.chapter, status: chapterStatus } : previous.chapter,
+          summary: progress || previous.summary,
+          segments: freshSegments || previous.segments,
+        }));
+        if (freshSegments) {
+          segmentVersionsRef.current = Object.fromEntries(freshSegments.map((segment) => [segment.id, segment.updatedAt]));
+        }
+        if (chapterStatus !== 'TRANSLATING') {
+          stopPolling();
+          setIsTranslating(false);
+          await loadEditor();
+          showToast(
+            progress?.failed > 0
+              ? `Dịch dừng lại với ${progress.failed} đoạn lỗi. Bấm Dịch tiếp để thử lại.`
+              : 'Dịch chương hoàn tất'
+          );
+        }
+      } catch {
+        // Keep polling across transient hiccups; fatal states stop via chapterStatus
+      }
+    }, 2500);
+    return () => stopPolling();
+  }, [isTranslating, chapterId, loadEditor, stopPolling]);
 
   const updateQa = (response) => {
     const payload = response?.data;
@@ -114,8 +165,14 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
     const previousSave = saveQueues.current[segmentId] || Promise.resolve();
     const currentSave = previousSave
       .catch(() => undefined)
-      .then(() => editorApi.updateSegment(segmentId, { translatedText: newText }))
+      .then(() => editorApi.updateSegment(segmentId, {
+        translatedText: newText,
+        expectedUpdatedAt: segmentVersionsRef.current[segmentId],
+      }))
       .then((response) => {
+        if (response.data?.data?.updatedAt) {
+          segmentVersionsRef.current[segmentId] = response.data.data.updatedAt;
+        }
         setData((previous) => ({
           ...previous,
           chapter: response.data.chapter ? { ...previous.chapter, ...response.data.chapter } : previous.chapter,
@@ -126,6 +183,17 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
         return response;
       })
       .catch((error) => {
+        if (error.response?.status === 409 && error.response?.data?.code === 'SEGMENT_CONFLICT' && error.response?.data?.data) {
+          const latest = error.response.data.data;
+          segmentVersionsRef.current[segmentId] = latest.updatedAt;
+          setData((previous) => ({
+            ...previous,
+            segments: previous.segments.map((segment) => (segment.id === segmentId ? latest : segment)),
+          }));
+          setSaveStatus('saved');
+          showToast(error.response.data.message, 'error');
+          return null;
+        }
         setSaveStatus('error');
         showToast(error.response?.data?.message || 'Không thể lưu bản dịch', 'error');
         throw error;
@@ -177,6 +245,9 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
     setRetranslatingId(segmentId);
     try {
       const response = await editorApi.retranslateSegment(segmentId, translationStyle);
+      if (response.data?.data?.updatedAt) {
+        segmentVersionsRef.current[segmentId] = response.data.data.updatedAt;
+      }
       setData((previous) => ({
         ...previous,
         segments: previous.segments.map((segment) => segment.id === segmentId ? response.data.data : segment),
@@ -260,13 +331,15 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   const handleTranslateChapter = async () => {
     setIsTranslating(true);
     try {
-      const response = await editorApi.translateChapter(chapterId, translationStyle, false, translationMode, qualityProfile);
-      showToast(response.data.message || 'Đã xử lý lượt dịch chương');
-      await loadEditor();
+      const response = await editorApi.translateChapter(chapterId, translationStyle, false, translationMode, qualityProfile, true);
+      showToast(response.data.message || 'Đã bắt đầu dịch chương');
+      if (!response.data?.async) {
+        setIsTranslating(false);
+        await loadEditor();
+      }
     } catch (error) {
-      showToast(error.response?.data?.message || 'Không thể dịch chương bằng AI', 'error');
-    } finally {
       setIsTranslating(false);
+      showToast(error.response?.data?.message || 'Không thể dịch chương bằng AI', 'error');
     }
   };
 
@@ -293,6 +366,7 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   }
 
   const displayedSegments = onlyReview ? data.segments.filter((segment) => segment.needsReview) : data.segments;
+  const readOnly = data.chapter?.status === 'PUBLISHED';
   const issuesBySegment = (data.qa?.issues || []).reduce((result, issue) => {
     if (!result[issue.segmentId]) result[issue.segmentId] = [];
     result[issue.segmentId].push(issue);
@@ -333,8 +407,15 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
         onQualityProfileChange={setQualityProfile}
         capabilities={capabilities}
         usage={usage}
+        readOnly={readOnly}
         onBack={onBack}
       />
+
+      {readOnly && (
+        <div role="status" className="border-b border-amber-500/35 bg-[#3a3020] px-5 py-3 text-center text-sm text-amber-100">
+          Chương đang được xuất bản và chỉ có thể đọc. Hãy gỡ xuất bản trong Thư viện trước khi chỉnh sửa hoặc dịch lại.
+        </div>
+      )}
 
       <div className="editor-shell flex-1 flex w-full flex-col xl:flex-row">
         <ChapterSidebar novel={data.novel} activeChapterId={chapterId} onOpenChapter={onOpenChapter} />
@@ -381,7 +462,7 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
                   </p>
                   <button
                     type="button"
-                    disabled={isTranslating}
+                    disabled={isTranslating || readOnly}
                     onClick={handleTranslateChapter}
                     className="editor-primary-button mt-5 min-h-11 px-5 text-sm font-semibold disabled:opacity-60"
                   >
@@ -404,6 +485,7 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
                   onToggleReview={handleToggleReview}
                   onRetranslate={handleRetranslate}
                   isRetranslating={retranslatingId === segment.id}
+                  readOnly={readOnly}
                 />
               ))}
             </div>
