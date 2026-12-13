@@ -26,8 +26,11 @@ Thumbs.db
 *.log
 npm-debug.log*
 
-# Local UI audit artifacts
+# Local UI audit and agent artifacts
 .taste-skill/
+AGENTS.md
+.agents/
+.agent/
 
 # Database
 *.sqlite3
@@ -35,6 +38,8 @@ npm-debug.log*
 
 # Generated training data
 backend/data/
+ai-worker/data/
+ai-worker/checkpoints/
 
 # Document files
 *.doc

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="960" viewBox="0 0 640 960" role="img" aria-labelledby="title desc">
+  <title id="title">Bìa demo Kiếm Lai</title>
+  <desc id="desc">Bìa minh họa nguyên bản với cầu đá và thanh kiếm trừu tượng.</desc>
+  <defs><linearGradient id="bg" y2="1"><stop stop-color="#dce4dc"/><stop offset=".55" stop-color="#7e9486"/><stop offset="1" stop-color="#1b2927"/></linearGradient></defs>
+  <rect width="640" height="960" fill="url(#bg)"/>
+  <circle cx="462" cy="218" r="102" fill="#f6eed5" opacity=".72"/>
+  <path d="M0 470c126-92 219-76 320 2 109 84 205 78 320-15v215H0Z" fill="#526c61" opacity=".72"/>
+  <path d="M0 590c137-50 236-31 342 28 105 59 197 45 298-16v358H0Z" fill="#172723" opacity=".94"/>
+  <path d="M95 642c152-112 322-114 475 2" fill="none" stroke="#d8d7c8" stroke-width="24" stroke-linecap="round"/>
+  <path d="m316 250 18 355-18 75-18-75Z" fill="#f2ead7"/><path d="m278 300 38-92 38 92Z" fill="#f2ead7"/>
+  <text x="52" y="105" fill="#263a34" font-family="Georgia,serif" font-size="24" letter-spacing="8">NOVELVERSE DEMO</text>
+  <text x="52" y="780" fill="#f2efe4" font-family="Georgia,serif" font-size="74" font-weight="700">KIẾM LAI</text>
+  <text x="55" y="833" fill="#bacbc1" font-family="Arial,sans-serif" font-size="22" letter-spacing="4">BẢN MẪU DỊCH</text>
+  <text x="55" y="872" fill="#93aba0" font-family="Arial,sans-serif" font-size="18">Nội dung minh họa tự viết · Không phải nguyên tác</text>
+</svg>
