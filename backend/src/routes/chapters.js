@@ -7,6 +7,17 @@ const { getPublicationTarget } = require('../utils/publicContent');
 
 const router = express.Router({ mergeParams: true });
 const CHAPTER_STATUSES = new Set(['DRAFT', 'TRANSLATING', 'PARTIAL', 'TRANSLATED', 'REVIEWED', 'FAILED', 'PUBLISHED']);
+const PROTECTED_WORKFLOW_STATUSES = new Set(['REVIEWED', 'PUBLISHED']);
+
+function validateDirectChapterStatus(status) {
+  if (!CHAPTER_STATUSES.has(status)) {
+    return 'Trạng thái chương không hợp lệ';
+  }
+  if (PROTECTED_WORKFLOW_STATUSES.has(status)) {
+    return 'Hãy dùng quy trình duyệt và xuất bản; không thể đặt trực tiếp trạng thái này.';
+  }
+  return null;
+}
 
 // Helper đếm số từ
 function countWords(str) {
@@ -146,8 +157,9 @@ router.post('/novels/:novelId/chapters', authenticate, async (req, res) => {
   if (chapterNumber !== undefined && (!Number.isInteger(Number(chapterNumber)) || Number(chapterNumber) < 1)) {
     return res.status(400).json({ message: 'Số chương phải là số nguyên dương' });
   }
-  if (!CHAPTER_STATUSES.has(status)) {
-    return res.status(400).json({ message: 'Trạng thái chương không hợp lệ' });
+  const statusError = validateDirectChapterStatus(status);
+  if (statusError) {
+    return res.status(400).json({ message: statusError });
   }
   if (['REVIEWED', 'PUBLISHED'].includes(status)) {
     return res.status(400).json({ message: 'Chương mới phải hoàn tất quy trình dịch và duyệt trước khi xuất bản' });
@@ -207,13 +219,11 @@ router.put('/chapters/:id', authenticate, async (req, res) => {
   if (chapterNumber !== undefined && (!Number.isInteger(Number(chapterNumber)) || Number(chapterNumber) < 1)) {
     return res.status(400).json({ message: 'Số chương phải là số nguyên dương' });
   }
-  if (status !== undefined && !CHAPTER_STATUSES.has(status)) {
-    return res.status(400).json({ message: 'Trạng thái chương không hợp lệ' });
-  }
-  if (['REVIEWED', 'PUBLISHED'].includes(status)) {
-    return res.status(400).json({
-      message: 'Hãy dùng quy trình duyệt và xuất bản; không thể đặt trực tiếp trạng thái này.',
-    });
+  if (status !== undefined) {
+    const statusError = validateDirectChapterStatus(status);
+    if (statusError) {
+      return res.status(400).json({ message: statusError });
+    }
   }
 
   try {

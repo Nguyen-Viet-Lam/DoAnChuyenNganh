@@ -35,10 +35,12 @@ const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
 app.use(cors({
   origin(origin, callback) {
     if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error('Origin không được CORS cho phép'));
+    const corsError = new Error('Origin không được CORS cho phép');
+    corsError.status = 403;
+    return callback(corsError);
   },
 }));
-app.use(helmet({ contentSecurityPolicy: false }));
+app.use(helmet());
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 app.use('/api', (req, res, next) => {
   req.requestId = req.get('x-request-id') || crypto.randomUUID();
@@ -76,7 +78,7 @@ app.use('/api', rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: Number(process.env.API_RATE_LIMIT) || 500,
 }));
-app.use(['/api/auth/login', '/api/auth/register'], rateLimit({
+app.use(['/api/auth/login', '/api/auth/register', '/api/auth/change-password'], rateLimit({
   ...commonLimitOptions,
   windowMs: 15 * 60 * 1000,
   limit: Number(process.env.AUTH_RATE_LIMIT) || 30,
@@ -85,7 +87,7 @@ app.use('/api', rateLimit({
   ...commonLimitOptions,
   windowMs: 60 * 1000,
   limit: Number(process.env.AI_RATE_LIMIT) || 20,
-  skip: (req) => !/(?:\/translate|\/retranslate)$/.test(req.path),
+  skip: (req) => !/(?:\/translate|\/retranslate|\/ai\/test-connection|\/ai\/quick-translate)$/.test(req.path),
 }));
 
 // Routes
@@ -119,6 +121,9 @@ app.get('/api/health/ready', async (req, res) => {
 
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
+  if (err?.status === 403) {
+    return res.status(403).json({ message: err.message, requestId: req.requestId });
+  }
   console.error(JSON.stringify({
     level: 'error',
     type: 'unhandled_error',

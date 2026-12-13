@@ -18,7 +18,7 @@ async function authenticate(req, res, next) {
   try {
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
-      select: { id: true, role: true, isLocked: true },
+      select: { id: true, role: true, isLocked: true, tokenVersion: true },
     });
     if (!user) return res.status(401).json({ message: 'Tài khoản không còn tồn tại' });
     if (user.isLocked) {
@@ -26,6 +26,9 @@ async function authenticate(req, res, next) {
         code: 'ACCOUNT_LOCKED',
         message: 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
       });
+    }
+    if ((payload.tokenVersion ?? 0) !== user.tokenVersion) {
+      return res.status(401).json({ message: 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.' });
     }
 
     req.user = { ...payload, sub: user.id, role: user.role };

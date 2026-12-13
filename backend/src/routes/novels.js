@@ -3,6 +3,7 @@ const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
 const { summarizeChapterProgress } = require('../utils/chapterOrdering');
 const { roleFromNovel, canAccessWorkspace } = require('../utils/permissions');
+const { validateCoverUrl } = require('../utils/validation');
 
 const router = express.Router();
 const NOVEL_STATUSES = new Set(['DRAFT', 'ONGOING', 'COMPLETED']);
@@ -202,6 +203,8 @@ router.post('/', authenticate, async (req, res) => {
   if (!SUPPORTED_LANGUAGES.has(sourceLanguage) || !SUPPORTED_LANGUAGES.has(targetLanguage)) {
     return res.status(400).json({ message: 'Ngôn ngữ nguồn hoặc đích không được hỗ trợ' });
   }
+  const coverCheck = validateCoverUrl(coverUrl);
+  if (coverCheck.error) return res.status(400).json({ message: coverCheck.error });
 
   try {
     const novel = await prisma.novel.create({
@@ -210,7 +213,7 @@ router.post('/', authenticate, async (req, res) => {
         originalTitle,
         author,
         description,
-        coverUrl,
+        coverUrl: coverCheck.coverUrl,
         sourceLanguage,
         targetLanguage,
         status,
@@ -269,6 +272,12 @@ router.put('/:id', authenticate, async (req, res) => {
   if (targetLanguage !== undefined && !SUPPORTED_LANGUAGES.has(targetLanguage)) {
     return res.status(400).json({ message: 'Ngôn ngữ đích không được hỗ trợ' });
   }
+  let sanitizedCoverUrl;
+  if (coverUrl !== undefined) {
+    const coverCheck = validateCoverUrl(coverUrl);
+    if (coverCheck.error) return res.status(400).json({ message: coverCheck.error });
+    sanitizedCoverUrl = coverCheck.coverUrl;
+  }
 
   try {
     const existing = await prisma.novel.findUnique({
@@ -288,7 +297,7 @@ router.put('/:id', authenticate, async (req, res) => {
       ...(originalTitle !== undefined && { originalTitle }),
       ...(author !== undefined && { author }),
       ...(description !== undefined && { description }),
-      ...(coverUrl !== undefined && { coverUrl }),
+      ...(coverUrl !== undefined && { coverUrl: sanitizedCoverUrl }),
       ...(sourceLanguage !== undefined && { sourceLanguage }),
       ...(targetLanguage !== undefined && { targetLanguage }),
       ...(status !== undefined && { status }),

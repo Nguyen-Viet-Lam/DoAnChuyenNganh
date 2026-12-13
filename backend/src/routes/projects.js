@@ -3,6 +3,7 @@ const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
 const { roleFromNovel, hasProjectRole } = require('../utils/permissions');
 const { summarizeChapterProgress } = require('../utils/chapterOrdering');
+const { formatProjectListItem } = require('../utils/projectSummary');
 
 const router = express.Router();
 const VISIBILITIES = new Set(['PRIVATE', 'TEAM', 'PUBLIC']);
@@ -71,35 +72,7 @@ router.get('/', authenticate, async (req, res) => {
       },
     });
 
-    const data = projects.map((project) => {
-      const segments = project.chapters.flatMap((chapter) => chapter.segments);
-      const progress = summarizeChapterProgress(segments);
-      const chapterStatuses = project.chapters.reduce((acc, chapter) => {
-        acc[chapter.status] = (acc[chapter.status] || 0) + 1;
-        return acc;
-      }, {});
-      return {
-        id: project.id,
-        title: project.title,
-        author: project.author,
-        description: project.description,
-        coverUrl: project.coverUrl,
-        status: project.status,
-        visibility: project.visibility,
-        sourceLanguage: project.sourceLanguage,
-        targetLanguage: project.targetLanguage,
-        updatedAt: project.updatedAt,
-        owner: project.uploader,
-        genres: project.genres.map((item) => item.genre),
-        accessRole: roleFromNovel(project, req.user) || 'PUBLIC',
-        memberCount: project._count.members + 1,
-        totalChapters: project._count.chapters,
-        totalGlossaryTerms: project._count.glossaryTerms,
-        openQaIssues: project.chapters.reduce((sum, chapter) => sum + chapter.qaIssues.length, 0),
-        chapterStatuses,
-        ...progress,
-      };
-    });
+    const data = projects.map((project) => formatProjectListItem(project, req.user));
     return res.json({ data });
   } catch (error) {
     return res.status(500).json({ message: 'Không thể tải bảng điều khiển cộng tác' });
@@ -156,7 +129,7 @@ router.get('/:id/dashboard', authenticate, async (req, res) => {
         genres: project.genres.map((item) => item.genre),
         accessRole: access.accessRole,
         memberCount: project._count.members + 1,
-        totalChapters: project._count.chapters,
+        totalChapters: isMember ? project._count.chapters : project.chapters.length,
         totalGlossaryTerms: isMember ? project._count.glossaryTerms : undefined,
         chapters,
         members: isMember ? [

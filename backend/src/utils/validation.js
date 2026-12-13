@@ -22,6 +22,8 @@ function validateRegistration({ email, password, displayName }) {
 }
 
 const MAX_TXT_SIZE_BYTES = 1024 * 1024;
+const MAX_QUICK_TRANSLATION_CHARS = 5000;
+const SUPPORTED_TRANSLATION_LANGUAGES = new Set(['zh', 'en', 'vi']);
 
 function validateTxtImport({ filename, sizeBytes, content }) {
   const cleanName = String(filename || '').trim();
@@ -38,4 +40,49 @@ function validateTxtImport({ filename, sizeBytes, content }) {
   return { content: cleanContent };
 }
 
-module.exports = { MAX_TXT_SIZE_BYTES, normalizeEmail, validateRegistration, validateTxtImport };
+function validateQuickTranslation({ text, sourceLang = 'zh', targetLang = 'vi', context = '' }) {
+  const cleanText = typeof text === 'string' ? text.trim() : '';
+  const cleanContext = typeof context === 'string' ? context.trim() : '';
+  if (!cleanText) return { error: 'Vui lòng cung cấp văn bản cần dịch (text)' };
+  if (cleanText.length > MAX_QUICK_TRANSLATION_CHARS) {
+    return { error: `Văn bản dịch nhanh không được vượt quá ${MAX_QUICK_TRANSLATION_CHARS} ký tự` };
+  }
+  if (!SUPPORTED_TRANSLATION_LANGUAGES.has(sourceLang) || !SUPPORTED_TRANSLATION_LANGUAGES.has(targetLang)) {
+    return { error: 'Ngôn ngữ chỉ hỗ trợ zh, en hoặc vi' };
+  }
+  if (sourceLang === targetLang) return { error: 'Ngôn ngữ nguồn và đích phải khác nhau' };
+  if (cleanContext.length > 1000) return { error: 'Ngữ cảnh không được vượt quá 1000 ký tự' };
+  return { text: cleanText, sourceLang, targetLang, context: cleanContext };
+}
+
+function validateCoverUrl(value) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return { coverUrl: null };
+  }
+  const clean = String(value).trim();
+  if (clean.length > 1000) {
+    return { error: 'URL ảnh bìa không được vượt quá 1000 ký tự' };
+  }
+  if (clean.startsWith('/') && !clean.startsWith('//')) {
+    return { coverUrl: clean };
+  }
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return { coverUrl: clean };
+    }
+  } catch {
+    // URL malformed
+  }
+  return { error: 'URL ảnh bìa chỉ hỗ trợ http://, https:// hoặc đường dẫn nội bộ hợp lệ' };
+}
+
+module.exports = {
+  MAX_QUICK_TRANSLATION_CHARS,
+  MAX_TXT_SIZE_BYTES,
+  normalizeEmail,
+  validateCoverUrl,
+  validateQuickTranslation,
+  validateRegistration,
+  validateTxtImport,
+};

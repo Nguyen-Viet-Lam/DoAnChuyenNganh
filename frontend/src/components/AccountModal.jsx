@@ -89,7 +89,10 @@ function PasswordTab() {
     }
     setSaving(true);
     try {
-      await authApi.changePassword(form.oldPassword, form.newPassword);
+      const response = await authApi.changePassword(form.oldPassword, form.newPassword);
+      if (response.data?.token) {
+        localStorage.setItem('token', response.data.token);
+      }
       setForm({ oldPassword: '', newPassword: '', confirmPassword: '' });
       setMessage({ type: 'success', text: 'Đã đổi mật khẩu.' });
     } catch (error) {

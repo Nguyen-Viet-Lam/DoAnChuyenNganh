@@ -60,6 +60,8 @@ enum QaIssueType {
   EMPTY_TRANSLATION
   TOO_SHORT
   GLOSSARY_MISMATCH
+  UNTRANSLATED_SOURCE
+  NUMBER_MISMATCH
 }
 
 enum QaSeverity {
@@ -74,6 +76,7 @@ model User {
   displayName  String
   role         Role     @default(USER)
   isLocked     Boolean  @default(false)
+  tokenVersion Int      @default(0)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

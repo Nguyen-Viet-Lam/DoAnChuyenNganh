@@ -54,7 +54,7 @@ router.post('/login', async (req, res) => {
     if (!isValid) return res.status(401).json({ message: 'Email hoặc mật khẩu không đúng' });
 
     const token = jwt.sign(
-      { sub: user.id, role: user.role },
+      { sub: user.id, role: user.role, tokenVersion: user.tokenVersion },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
     );
@@ -66,7 +66,15 @@ router.post('/login', async (req, res) => {
 });
 
 router.post('/logout', authenticate, async (req, res) => {
-  return res.json({ message: 'Đăng xuất thành công' });
+  try {
+    await prisma.user.update({
+      where: { id: req.user.sub },
+      data: { tokenVersion: { increment: 1 } },
+    });
+    return res.json({ message: 'Đăng xuất thành công' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Không thể đăng xuất lúc này' });
+  }
 });
 
 router.get('/me', authenticate, async (req, res) => {
@@ -138,12 +146,18 @@ router.put('/change-password', authenticate, async (req, res) => {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
-    await prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash },
+      data: { passwordHash, tokenVersion: { increment: 1 } },
+      select: { id: true, role: true, tokenVersion: true },
     });
+    const token = jwt.sign(
+      { sub: updatedUser.id, role: updatedUser.role, tokenVersion: updatedUser.tokenVersion },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+    );
 
-    return res.json({ message: 'Đổi mật khẩu thành công' });
+    return res.json({ message: 'Đổi mật khẩu thành công', token });
   } catch (error) {
     return res.status(500).json({ message: 'Lỗi khi đổi mật khẩu' });
   }
