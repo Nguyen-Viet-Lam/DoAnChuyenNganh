@@ -21,6 +21,14 @@ function validateRegistration({ email, password, displayName }) {
   return { normalizedEmail, normalizedName };
 }
 
+function validateOtpCode(otp) {
+  const clean = String(otp || '').trim();
+  if (!/^\d{6}$/.test(clean)) {
+    return { error: 'Mã OTP phải gồm đúng 6 chữ số' };
+  }
+  return { otp: clean };
+}
+
 const MAX_TXT_SIZE_BYTES = 1024 * 1024;
 const MAX_QUICK_TRANSLATION_CHARS = 5000;
 const SUPPORTED_TRANSLATION_LANGUAGES = new Set(['zh', 'en', 'vi']);
@@ -82,6 +90,7 @@ module.exports = {
   MAX_TXT_SIZE_BYTES,
   normalizeEmail,
   validateCoverUrl,
+  validateOtpCode,
   validateQuickTranslation,
   validateRegistration,
   validateTxtImport,

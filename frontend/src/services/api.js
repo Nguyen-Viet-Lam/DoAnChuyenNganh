@@ -49,7 +49,9 @@ export const editorApi = {
   toggleReview: (segmentId) => api.put(`/editor/segments/${segmentId}/toggle-review`),
 
   // Dịch lại riêng đoạn đang chọn
-  retranslateSegment: (segmentId, style) => api.post(`/segments/${segmentId}/retranslate`, { style }),
+  retranslateSegment: (segmentId, style, qualityProfile = 'balanced') => (
+    api.post(`/segments/${segmentId}/retranslate`, { style, qualityProfile })
+  ),
 
   // Hoàn tất biên tập toàn chương
   completeReview: (chapterId, force = false) => api.post(`/editor/chapters/${chapterId}/complete-review`, { force }),
@@ -119,6 +121,10 @@ export const translationApi = {
 export const authApi = {
   login: (email, password) => api.post('/auth/login', { email, password }),
   register: (email, password, displayName) => api.post('/auth/register', { email, password, displayName }),
+  verifyEmail: (email, otp) => api.post('/auth/verify-email', { email, otp }),
+  resendVerification: (email) => api.post('/auth/resend-verification', { email }),
+  forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
+  resetPassword: (email, otp, newPassword) => api.post('/auth/reset-password', { email, otp, newPassword }),
   getMe: () => api.get('/auth/me'),
   updateProfile: (displayName) => api.put('/auth/profile', { displayName }),
   changePassword: (oldPassword, newPassword) => api.put('/auth/change-password', { oldPassword, newPassword }),

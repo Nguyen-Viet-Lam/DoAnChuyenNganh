@@ -78,10 +78,23 @@ app.use('/api', rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: Number(process.env.API_RATE_LIMIT) || 500,
 }));
-app.use(['/api/auth/login', '/api/auth/register', '/api/auth/change-password'], rateLimit({
+app.use([
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/change-password',
+  '/api/auth/verify-email',
+  '/api/auth/resend-verification',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+], rateLimit({
   ...commonLimitOptions,
   windowMs: 15 * 60 * 1000,
   limit: Number(process.env.AUTH_RATE_LIMIT) || 30,
+}));
+app.use(['/api/auth/resend-verification', '/api/auth/forgot-password'], rateLimit({
+  ...commonLimitOptions,
+  windowMs: 15 * 60 * 1000,
+  limit: Number(process.env.OTP_RATE_LIMIT) || 10,
 }));
 app.use('/api', rateLimit({
   ...commonLimitOptions,

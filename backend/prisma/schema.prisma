@@ -69,23 +69,46 @@ enum QaSeverity {
   WARNING
 }
 
-model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  displayName  String
-  role         Role     @default(USER)
-  isLocked     Boolean  @default(false)
-  tokenVersion Int      @default(0)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+enum OtpPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
 
-  novels          Novel[]
-  aiUsageLogs     AiUsageLog[]
-  readingProgress ReadingProgress[]
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  passwordHash    String
+  displayName     String
+  role            Role      @default(USER)
+  isLocked        Boolean   @default(false)
+  emailVerified   Boolean   @default(false)
+  emailVerifiedAt DateTime?
+  tokenVersion    Int       @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  novels             Novel[]
+  aiUsageLogs        AiUsageLog[]
+  readingProgress    ReadingProgress[]
   projectMemberships ProjectMember[]
+  emailOtps          EmailOtp[]
 
   @@map("users")
+}
+
+model EmailOtp {
+  id        String     @id @default(uuid())
+  userId    String
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   OtpPurpose
+  codeHash  String
+  attempts  Int        @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime   @default(now())
+
+  @@index([userId, purpose, createdAt])
+  @@map("email_otps")
 }
 
 model Genre {

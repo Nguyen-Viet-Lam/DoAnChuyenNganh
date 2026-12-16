@@ -8,18 +8,38 @@ test('critical workflow: create, review, publish, read and save progress', { ski
   const request = require('supertest');
   const app = require('../../src/index');
   const prisma = require('../../src/prismaClient');
+  const { setTestEmailSink } = require('../../src/services/emailService');
   const runId = `${Date.now()}-${process.pid}`;
   const ownerEmail = `integration-owner-${runId}@example.test`;
   const outsiderEmail = `integration-outsider-${runId}@example.test`;
   const password = 'Integration123!';
   const createdUserIds = [];
+  const sentEmails = new Map();
+
+  setTestEmailSink(async (mail) => {
+    sentEmails.set(mail.to, mail.code);
+  });
 
   async function registerAndLogin(email, displayName) {
     const registration = await request(app)
       .post('/api/auth/register')
       .send({ email, password, displayName });
     assert.equal(registration.status, 201, registration.text);
+    assert.equal(registration.body.emailVerified, false);
     createdUserIds.push(registration.body.id);
+
+    const unverifiedLogin = await request(app).post('/api/auth/login').send({ email, password });
+    assert.equal(unverifiedLogin.status, 403, unverifiedLogin.text);
+    assert.equal(unverifiedLogin.body.code, 'EMAIL_NOT_VERIFIED');
+
+    const otp = sentEmails.get(email);
+    assert.match(otp || '', /^\d{6}$/);
+
+    const verifyRes = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ email, otp });
+    assert.equal(verifyRes.status, 200, verifyRes.text);
+    assert.ok(verifyRes.body.token);
 
     const login = await request(app).post('/api/auth/login').send({ email, password });
     assert.equal(login.status, 200, login.text);
@@ -174,7 +194,38 @@ test('critical workflow: create, review, publish, read and save progress', { ski
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${passwordChange.body.token}`);
     assert.equal(afterLogoutMe.status, 401, afterLogoutMe.text);
+
+    // 2. Forgot password & reset password via OTP (allowing reuse of old password) revokes prior sessions
+    const forgotRes = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: outsiderEmail });
+    assert.equal(forgotRes.status, 200, forgotRes.text);
+    const resetOtp = sentEmails.get(outsiderEmail);
+    assert.match(resetOtp || '', /^\d{6}$/);
+
+    const wrongOtpReset = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ email: outsiderEmail, otp: '000000', newPassword: password });
+    if (resetOtp !== '000000') {
+      assert.equal(wrongOtpReset.status, 400, wrongOtpReset.text);
+    }
+
+    const resetRes = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ email: outsiderEmail, otp: resetOtp, newPassword: password });
+    assert.equal(resetRes.status, 200, resetRes.text);
+
+    const staleOutsider = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${outsiderToken}`);
+    assert.equal(staleOutsider.status, 401, staleOutsider.text);
+
+    const outsiderRelogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: outsiderEmail, password });
+    assert.equal(outsiderRelogin.status, 200, outsiderRelogin.text);
   } finally {
+    setTestEmailSink(null);
     if (createdUserIds.length) {
       await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
     }
