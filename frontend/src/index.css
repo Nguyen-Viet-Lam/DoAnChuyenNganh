@@ -31,13 +31,7 @@
   overflow: visible;
 }
 
-@tailwind utilities;
-
-#root {
-  display: contents;
-}
-
-/* Scope Tailwind border utilities for authenticated workspace & modals so kit base styles stay untouched */
+/* Scope Tailwind border utilities BEFORE @tailwind utilities so .border / .border-b override border-width: 0 */
 .nv-workspace *,
 .nv-workspace *::before,
 .nv-workspace *::after,
@@ -47,6 +41,12 @@
   box-sizing: border-box;
   border-style: solid;
   border-width: 0;
+}
+
+@tailwind utilities;
+
+#root {
+  display: contents;
 }
 
 /* Authenticated workspace: the same green-black, bone and sage system as the public site. */

@@ -46,4 +46,9 @@ function prepareTranslatedText(value) {
   return normalized;
 }
 
-module.exports = { findVietnameseTextProblem, normalizeTranslatedText, prepareTranslatedText };
+module.exports = {
+  MOJIBAKE_PATTERN,
+  findVietnameseTextProblem,
+  normalizeTranslatedText,
+  prepareTranslatedText,
+};

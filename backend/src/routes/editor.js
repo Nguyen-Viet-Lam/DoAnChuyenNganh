@@ -77,6 +77,8 @@ router.get('/chapters/:id/editor', authenticate, async (req, res) => {
           status: chapter.status,
           wordCount: chapter.wordCount,
           translationStyle: chapter.translationStyle,
+          originalContent: chapter.originalContent,
+          translatedContent: chapter.translatedContent,
           createdAt: chapter.createdAt,
           updatedAt: chapter.updatedAt,
         },

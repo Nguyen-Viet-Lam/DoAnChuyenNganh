@@ -76,7 +76,7 @@ function inspectSegment(segment, glossary, sourceLanguage, options = {}) {
       issues.push({
         type: 'GLOSSARY_MISMATCH',
         severity: 'WARNING',
-        message: `Thuật ngữ “${term.originalTerm}” cần được dịch là “${term.vietnameseTerm}”.`,
+        message: `Thuật ngữ “${term.originalTerm}” nên dùng thống nhất là “${term.vietnameseTerm}” để tránh sai lệch tên riêng hoặc khái niệm giữa các chương.`,
         glossaryTermId: term.id,
       });
     }

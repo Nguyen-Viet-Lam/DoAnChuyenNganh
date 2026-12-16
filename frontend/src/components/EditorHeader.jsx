@@ -63,6 +63,7 @@ export default function EditorHeader({
   onQualityProfileChange,
   capabilities,
   usage,
+  estimatedCalls = 0,
   readOnly = false,
   onBack,
 }) {
@@ -99,6 +100,14 @@ export default function EditorHeader({
           {usage && <span className="editor-ai-usage" title={`${usage.used}/${usage.limit} lượt đã dùng hôm nay`}>
             AI {usage.remaining}/{usage.limit}
           </span>}
+          {!readOnly && estimatedCalls > 0 && (
+            <span
+              className={`editor-ai-usage ${usage && estimatedCalls > usage.remaining ? 'text-amber-600' : ''}`}
+              title={`Ước tính cần ~${estimatedCalls} lượt gọi AI cho phần chưa dịch (mỗi batch tối đa ${capabilities?.batchMaxChars || 8000} ký tự)`}
+            >
+              ~{estimatedCalls} lượt
+            </span>
+          )}
           <button type="button" disabled={isTranslating || readOnly} onClick={onTranslateChapter} title={readOnly ? 'Gỡ xuất bản trước khi dịch lại' : undefined} className="editor-action editor-action--translate">
             <Sparkles className={`h-4 w-4 ${isTranslating ? 'animate-spin' : ''}`} />
             {isTranslating ? 'Đang dịch' : 'Dịch tiếp'}
@@ -127,14 +136,14 @@ export default function EditorHeader({
             </select>
             <ChevronDown className="h-3.5 w-3.5" />
           </label>
-          {translationMode === 'hybrid' && <label>
+          <label>
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span className="sr-only">Ngưỡng chất lượng</span>
             <select value={qualityProfile} onChange={(event) => onQualityProfileChange?.(event.target.value)} disabled={isTranslating || readOnly}>
               {Object.entries(QUALITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
             <ChevronDown className="h-3.5 w-3.5" />
-          </label>}
+          </label>
           <label>
             <span className="sr-only">Phong cách dịch</span>
             <select value={translationStyle} onChange={(event) => onTranslationStyleChange(event.target.value)} disabled={isTranslating || readOnly}>

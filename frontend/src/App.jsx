@@ -13,7 +13,10 @@ import { pushAppUrl, readAppUrl } from './utils/urlState';
 
 export default function App() {
   const [view, setView] = useState(() => readAppUrl().view);
-  const [selectedChapterId, setSelectedChapterId] = useState(() => readAppUrl().chapterId);
+  const [selectedChapterId, setSelectedChapterId] = useState(() => {
+    const initial = readAppUrl();
+    return initial.view === 'editor' ? initial.chapterId : null;
+  });
   const [user, setUser] = useState(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAccountOpen, setIsAccountOpen] = useState(false);
@@ -49,7 +52,7 @@ export default function App() {
   useEffect(() => {
     const handlePopState = () => {
       const urlState = readAppUrl();
-      setSelectedChapterId(urlState.chapterId);
+      setSelectedChapterId(urlState.view === 'editor' ? urlState.chapterId : null);
       setView(urlState.view);
     };
     window.addEventListener('popstate', handlePopState);
@@ -101,7 +104,16 @@ export default function App() {
           <AuthModal
             isOpen={isAuthOpen}
             onClose={() => setIsAuthOpen(false)}
-            onAuthSuccess={(userData) => { setUser(userData); setView('reader'); }}
+            onAuthSuccess={(userData) => {
+              const current = readAppUrl();
+              setUser(userData);
+              setView('reader');
+              pushAppUrl({
+                view: 'reader',
+                ...(current.novelId ? { novel: current.novelId } : {}),
+                ...(current.chapterId ? { chapter: current.chapterId } : {}),
+              }, { replace: true });
+            }}
           />
           <PublicReader standalone onBack={() => { setView('library'); pushAppUrl({}); }} onLogin={() => setIsAuthOpen(true)} />
         </>
@@ -116,8 +128,13 @@ export default function App() {
             setUser(userData);
             const current = readAppUrl();
             const targetView = current.view === 'editor' && !current.chapterId ? 'library' : current.view;
+            setSelectedChapterId(targetView === 'editor' ? current.chapterId : null);
             setView(targetView);
-            pushAppUrl({ view: targetView, ...(current.chapterId ? { chapter: current.chapterId } : {}) }, { replace: true });
+            pushAppUrl({
+              view: targetView,
+              ...(current.novelId ? { novel: current.novelId } : {}),
+              ...(current.chapterId ? { chapter: current.chapterId } : {}),
+            }, { replace: true });
           }}
         />
         {toast && (

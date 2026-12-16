@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { adminApi, authApi } from '../services/api';
 
-const inputClass = 'min-h-11 w-full rounded-lg border border-[#4c5d56] bg-[#212b27] px-3 text-sm text-[#e3e2da] focus:border-[#9fc7b8] focus:outline-none focus:ring-2 focus:ring-[#9fc7b8]/25';
+const inputClass = 'min-h-11 w-full rounded-lg border border-[#52655d] bg-[#161c1a] px-3 text-sm text-[#e3e2da] placeholder-[#7f8e87] focus:border-[#9fc7b8] focus:outline-none focus:ring-2 focus:ring-[#9fc7b8]/25';
 
 function Message({ value }) {
   if (!value) return null;

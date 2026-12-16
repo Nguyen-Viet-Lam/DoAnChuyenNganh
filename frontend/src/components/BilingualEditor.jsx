@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, BookOpenText, Columns2, FileText, Filter, Layers, LoaderCircle } from 'lucide-react';
+import { AlertCircle, BookOpenText, Columns2, Copy, Download, FileText, Filter, Layers, LoaderCircle } from 'lucide-react';
 import { editorApi, translationApi } from '../services/api';
 import EditorHeader from './EditorHeader';
 import GlossarySidebar from './GlossarySidebar';
 import QaPanel from './QaPanel';
+import SegmentConflictDialog from './SegmentConflictDialog';
 import SegmentRow from './SegmentRow';
 import ChapterSidebar from './ChapterSidebar';
 import './editor-workspace.css';
@@ -43,6 +44,8 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
     localAi: { configured: false, online: false, ready: false, reason: 'Chưa cấu hình Local AI' },
   });
   const [usage, setUsage] = useState(null);
+  const [segmentConflict, setSegmentConflict] = useState(null);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
   const saveQueues = useRef({});
   const segmentVersionsRef = useRef({});
   const pollTimerRef = useRef(null);
@@ -62,6 +65,7 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   const loadEditor = useCallback(async () => {
     setLoading(true);
     setLoadError('');
+    setSegmentConflict(null);
     try {
       const response = await editorApi.getChapterEditor(chapterId);
       const loaded = response.data.data;
@@ -119,11 +123,17 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
           stopPolling();
           setIsTranslating(false);
           await loadEditor();
-          showToast(
-            progress?.failed > 0
-              ? `Dịch dừng lại với ${progress.failed} đoạn lỗi. Bấm Dịch tiếp để thử lại.`
-              : 'Dịch chương hoàn tất'
-          );
+          const completed = progress?.completed || 0;
+          const total = progress?.total || 0;
+          if (chapterStatus === 'TRANSLATED' && total > 0 && completed === total) {
+            showToast('Dịch chương hoàn tất');
+          } else if (chapterStatus === 'PARTIAL' || (completed > 0 && completed < total)) {
+            showToast(`Dịch tạm dừng, còn ${Math.max(total - completed, 0)} đoạn; bấm Dịch tiếp`, 'error');
+          } else if (chapterStatus === 'FAILED') {
+            showToast(`Dịch thất bại, có ${progress?.failed || 0} đoạn lỗi`, 'error');
+          } else {
+            showToast('Chưa có đoạn hoàn thành', 'error');
+          }
         }
       } catch {
         // Keep polling across transient hiccups; fatal states stop via chapterStatus
@@ -185,13 +195,19 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
       .catch((error) => {
         if (error.response?.status === 409 && error.response?.data?.code === 'SEGMENT_CONFLICT' && error.response?.data?.data) {
           const latest = error.response.data.data;
-          segmentVersionsRef.current[segmentId] = latest.updatedAt;
-          setData((previous) => ({
-            ...previous,
-            segments: previous.segments.map((segment) => (segment.id === segmentId ? latest : segment)),
-          }));
-          setSaveStatus('saved');
-          showToast(error.response.data.message, 'error');
+          setData((previous) => {
+            const targetSeg = previous.segments.find((segment) => segment.id === segmentId);
+            setSegmentConflict({
+              segmentId,
+              orderIndex: targetSeg?.orderIndex ?? latest.orderIndex ?? 0,
+              originalText: targetSeg?.originalText || latest.originalText || '',
+              localText: newText,
+              serverSegment: latest,
+            });
+            return previous;
+          });
+          setSaveStatus('error');
+          showToast('Phát hiện xung đột chỉnh sửa. Hãy chọn bản muốn giữ.', 'error');
           return null;
         }
         setSaveStatus('error');
@@ -244,7 +260,7 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   const handleRetranslate = async (segmentId) => {
     setRetranslatingId(segmentId);
     try {
-      const response = await editorApi.retranslateSegment(segmentId, translationStyle);
+      const response = await editorApi.retranslateSegment(segmentId, translationStyle, qualityProfile);
       if (response.data?.data?.updatedAt) {
         segmentVersionsRef.current[segmentId] = response.data.data.updatedAt;
       }
@@ -300,7 +316,62 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
     }, 50);
   };
 
+  const handleUseServerConflict = () => {
+    if (!segmentConflict) return;
+    const { segmentId, serverSegment } = segmentConflict;
+    if (serverSegment?.updatedAt) {
+      segmentVersionsRef.current[segmentId] = serverSegment.updatedAt;
+    }
+    setData((previous) => ({
+      ...previous,
+      segments: previous.segments.map((segment) => (segment.id === segmentId ? serverSegment : segment)),
+    }));
+    setSegmentConflict(null);
+    setSaveStatus('saved');
+    showToast('Đã cập nhật theo bản trên máy chủ');
+  };
+
+  const handleKeepMineConflict = async () => {
+    if (!segmentConflict) return;
+    const { segmentId, localText, serverSegment } = segmentConflict;
+    setResolvingConflict(true);
+    try {
+      const response = await editorApi.updateSegment(segmentId, {
+        translatedText: localText,
+        expectedUpdatedAt: serverSegment?.updatedAt,
+      });
+      if (response.data?.data?.updatedAt) {
+        segmentVersionsRef.current[segmentId] = response.data.data.updatedAt;
+      }
+      setData((previous) => ({
+        ...previous,
+        chapter: response.data.chapter ? { ...previous.chapter, ...response.data.chapter } : previous.chapter,
+        summary: response.data.summary || previous.summary,
+        qa: response.data.qa || previous.qa,
+        segments: previous.segments.map((segment) => (
+          segment.id === segmentId ? { ...segment, ...response.data.data } : segment
+        )),
+      }));
+      setSegmentConflict(null);
+      setSaveStatus('saved');
+      showToast('Đã lưu bản của bạn');
+    } catch (error) {
+      if (error.response?.status === 409 && error.response?.data?.code === 'SEGMENT_CONFLICT' && error.response?.data?.data) {
+        setSegmentConflict((current) => current ? { ...current, serverSegment: error.response.data.data } : null);
+        showToast('Máy chủ vừa cập nhật lại. Vui lòng chọn lại.', 'error');
+      } else {
+        showToast(error.response?.data?.message || 'Không thể lưu bản của bạn', 'error');
+      }
+    } finally {
+      setResolvingConflict(false);
+    }
+  };
+
   const handleCompleteReview = async () => {
+    if (segmentConflict) {
+      showToast('Còn xung đột bản dịch chưa xử lý. Hãy chọn bản muốn giữ trước khi duyệt.', 'error');
+      return;
+    }
     const saveResults = await Promise.allSettled(Object.values(saveQueues.current));
     if (saveResults.some((result) => result.status === 'rejected')) {
       showToast('Còn thay đổi chưa lưu được. Hãy thử lại trước khi duyệt chương.', 'error');
@@ -375,6 +446,43 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
   const translatedWordCount = data.segments.reduce((total, segment) => (
     total + (segment.translatedText || '').trim().split(/\s+/).filter(Boolean).length
   ), 0);
+  const mergedTranslation = data.segments.length > 0
+    ? data.segments.map((segment) => (segment.translatedText || '').trim()).filter(Boolean).join('\n\n')
+    : (data.chapter?.translatedContent || '').trim();
+  const mergedSource = data.chapter?.originalContent
+    || data.segments.map((segment) => (segment.originalText || '').trim()).filter(Boolean).join('\n\n');
+  const displayWordCount = data.segments.length > 0
+    ? translatedWordCount
+    : (mergedTranslation ? mergedTranslation.split(/\s+/).filter(Boolean).length : 0);
+  const batchMaxChars = capabilities?.batchMaxChars || 8000;
+  const pendingChars = data.segments.length > 0
+    ? data.segments.filter((s) => s.status !== 'COMPLETED').reduce((sum, s) => sum + (s.originalText || '').length, 0)
+    : (mergedTranslation ? 0 : (data.chapter?.originalContent || '').length);
+  const estimatedCalls = pendingChars > 0 ? Math.max(1, Math.ceil(pendingChars / batchMaxChars)) : 0;
+
+  const handleCopyMergedTranslation = async () => {
+    if (!mergedTranslation) return;
+    try {
+      await navigator.clipboard.writeText(mergedTranslation);
+      showToast('Đã sao chép bản dịch gộp hoàn chỉnh');
+    } catch {
+      showToast('Không thể sao chép tự động trên trình duyệt này', 'error');
+    }
+  };
+
+  const handleDownloadMergedTxt = () => {
+    if (!mergedTranslation) return;
+    const header = `Chương ${data.chapter?.chapterNumber || 1}: ${data.chapter?.title || ''}`.trim();
+    const blob = new Blob([`${header}\n\n${mergedTranslation}\n`], { type: 'text/plain;charset=utf-8' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `chuong-${data.chapter?.chapterNumber || 1}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="editor-workspace min-h-screen flex flex-col">
@@ -383,6 +491,14 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
           {toast.message}
         </div>
       )}
+
+      <SegmentConflictDialog
+        conflict={segmentConflict}
+        resolving={resolvingConflict}
+        onUseServer={handleUseServerConflict}
+        onKeepMine={handleKeepMineConflict}
+        onClose={() => setSegmentConflict(null)}
+      />
 
       <EditorHeader
         chapter={data.chapter}
@@ -407,6 +523,7 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
         onQualityProfileChange={setQualityProfile}
         capabilities={capabilities}
         usage={usage}
+        estimatedCalls={estimatedCalls}
         readOnly={readOnly}
         onBack={onBack}
       />
@@ -440,17 +557,29 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
                 ))}
               </div>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="editor-segment-count"><Layers className="h-3.5 w-3.5" /> {displayedSegments.length}/{data.segments.length} đoạn · {translatedWordCount} từ</span>
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <span className="editor-segment-count"><Layers className="h-3.5 w-3.5" /> {displayedSegments.length}/{data.segments.length} đoạn · {displayWordCount} từ</span>
               {viewMode === 'bilingual' && <button type="button" onClick={() => setOnlyReview((value) => !value)} className={`editor-filter-button ${onlyReview ? 'is-active' : ''}`}>
                 <Filter className="w-3.5 h-3.5" />
                 {onlyReview ? 'Hiện tất cả' : 'Cần xem lại'}
               </button>}
+              {viewMode === 'translation' && mergedTranslation && (
+                <>
+                  <button type="button" onClick={handleCopyMergedTranslation} className="editor-filter-button">
+                    <Copy className="w-3.5 h-3.5" />
+                    Sao chép bản gộp
+                  </button>
+                  <button type="button" onClick={handleDownloadMergedTxt} className="editor-filter-button">
+                    <Download className="w-3.5 h-3.5" />
+                    Tải .txt
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
           <div className="editor-document-scroll">
-          {displayedSegments.length === 0 ? (
+          {viewMode === 'bilingual' && displayedSegments.length === 0 ? (
             <div className="editor-empty-state p-12 text-center">
               <p className="text-base font-medium">
                 {data.segments.length === 0 ? 'Chương chưa được chia đoạn' : 'Không có đoạn phù hợp với bộ lọc hiện tại.'}
@@ -493,10 +622,17 @@ export default function BilingualEditor({ chapterId, onOpenChapter, onBack }) {
             <article className="editor-reading-page">
               <p className="editor-reading-kicker">{data.novel?.title}</p>
               <h1>Chương {data.chapter?.chapterNumber}: {data.chapter?.title}</h1>
+              {viewMode === 'translation' && data.segments.length > 0 && data.summary?.completed < data.summary?.total && (
+                <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Bản xem trước hiện mới gộp {data.summary.completed}/{data.summary.total} đoạn đã dịch. Hoàn tất phần còn lại để xuất bản đầy đủ.
+                </p>
+              )}
               <div className="editor-reading-rule" />
-              {data.segments.map((segment) => (
-                <p key={segment.id}>{viewMode === 'translation' ? (segment.translatedText || 'Đoạn này chưa có bản dịch.') : segment.originalText}</p>
-              ))}
+              <div className="whitespace-pre-wrap leading-8">
+                {viewMode === 'translation'
+                  ? (mergedTranslation || 'Chương này chưa có nội dung dịch để hiển thị.')
+                  : (mergedSource || 'Chương này chưa có nội dung gốc.')}
+              </div>
             </article>
           )}
           </div>

@@ -2,7 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   STYLE_GUIDES,
+  buildRollingContext,
   classifyError,
+  extractContextTail,
   filterGlossaryForText,
   generateWithRotation,
   getConfiguredKeys,
@@ -123,4 +125,40 @@ test('generateWithRotation rotates to next key on 429 quota and cools down exhau
   assert.notEqual(usedKeys[0], usedKeys[1]);
   assert.ok((cooldownMap.get(usedKeys[0]) || 0) > Date.now());
   assert.equal(output, `ok-from-${usedKeys[1]}`);
+});
+
+test('splitIntoSegments packs consecutive short dialogue lines with double-newline breaks', () => {
+  const dialogue = Array.from({ length: 8 }, (_, i) => `"Thoại ${i + 1}."`).join('\n');
+  const segments = splitIntoSegments(dialogue, 1500);
+  assert.equal(segments.length, 1);
+  assert.ok(segments[0].includes('\n\n'));
+});
+
+test('packSegmentsIntoBatches uses 8000-char default limit for long chapters', () => {
+  const longSegments = Array.from({ length: 10 }, (_, idx) => ({
+    id: `seg-${idx}`,
+    originalText: 'A'.repeat(2000),
+  }));
+  const batches = packSegmentsIntoBatches(longSegments);
+  assert.equal(batches.length, 3);
+  assert.equal(batches[0].length, 4);
+  assert.equal(batches[1].length, 4);
+  assert.equal(batches[2].length, 2);
+});
+
+test('extractContextTail and buildRollingContext preserve trailing context cleanly', () => {
+  const longText = 'Một đoạn văn rất dài mở đầu câu chuyện. '.repeat(20) + 'Lâm Uyên siết chặt thanh kiếm.';
+  const tail = extractContextTail(longText, 80);
+  assert.ok(tail.startsWith('...'));
+  assert.ok(tail.length <= 84);
+  assert.ok(tail.includes('Lâm Uyên siết chặt thanh kiếm.'));
+
+  const ctx = buildRollingContext({
+    novelTitle: 'Huyền Môn Ký',
+    novelDescription: 'Truyện tiên hiệp thử nghiệm',
+    previousTranslatedTail: longText,
+  });
+  assert.match(ctx, /Huyền Môn Ký/);
+  assert.match(ctx, /KHÔNG DỊCH LẠI/i);
+  assert.ok(ctx.includes('Lâm Uyên siết chặt thanh kiếm.'));
 });

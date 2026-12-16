@@ -2,7 +2,10 @@ const express = require('express');
 const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
 const {
+  DEFAULT_BATCH_MAX_CHARS,
   STYLE_GUIDES,
+  buildRollingContext,
+  extractContextTail,
   filterGlossaryForText,
   getConfiguredKeys,
   packSegmentsIntoBatches,
@@ -16,9 +19,13 @@ const {
   translateWithLocalAi,
 } = require('../services/localAiService');
 const {
+  ALGORITHM_VERSION,
   DEFAULT_WEIGHTS,
+  HYBRID_DECISIONS,
   QUALITY_PROFILES,
+  evaluateTranslatedBatch,
   partitionByQuality,
+  resolveHybridComparison,
 } = require('../services/qualityGateService');
 const {
   getChapterMutationBlock,
@@ -31,10 +38,20 @@ const { prepareTranslatedText } = require('../utils/textNormalization');
 
 const router = express.Router();
 
-const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT) || 30;
+const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT) || 100;
 const MAX_SEGMENTS_PER_REQUEST = Number(process.env.AI_MAX_SEGMENTS_PER_REQUEST) || 20;
-const MAX_CHAPTER_CHARS = Number(process.env.AI_MAX_CHAPTER_CHARS) || 50000;
+const MAX_CHAPTER_CHARS = Number(process.env.AI_MAX_CHAPTER_CHARS) || 100000;
 const STALE_TRANSLATING_MS = 5 * 60 * 1000;
+
+function getBatchPacingMs() {
+  if (process.env.AI_BATCH_DELAY_MS !== undefined) {
+    return Math.max(0, Number(process.env.AI_BATCH_DELAY_MS) || 0);
+  }
+  if (process.env.NODE_ENV === 'test') return 0;
+  return getConfiguredKeys().length <= 1 ? 1200 : 250;
+}
+
+const delay = (ms) => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 
 const userQuotaQueues = new Map();
 
@@ -50,7 +67,15 @@ function withUserQuotaLock(userId, task) {
   return next;
 }
 
-async function consumeBatchWithQuota(chunk, chapter, userId, style) {
+async function consumeBatchWithQuota(
+  chunk,
+  chapter,
+  userId,
+  style,
+  qualityProfile = 'balanced',
+  localResultsBySegmentId = null,
+  previousTranslatedTail = ''
+) {
   return withUserQuotaLock(userId, async () => {
     if ((await usedToday(userId)) >= DAILY_LIMIT) {
       return {
@@ -60,7 +85,15 @@ async function consumeBatchWithQuota(chunk, chapter, userId, style) {
         error: Object.assign(new Error(`Đã đạt giới hạn ${DAILY_LIMIT} lượt gọi AI trong ngày`), { quota: true }),
       };
     }
-    return translateGeminiBatch(chunk, chapter, userId, style);
+    return translateGeminiBatch(
+      chunk,
+      chapter,
+      userId,
+      style,
+      qualityProfile,
+      localResultsBySegmentId,
+      previousTranslatedTail
+    );
   });
 }
 
@@ -102,20 +135,20 @@ async function markBatchProcessing(segments) {
 
 async function saveTranslatedBatch(segments, translatedTexts, userId, chapterId, logUsage = true, metadata = {}) {
   const normalizedTexts = translatedTexts.map(prepareTranslatedText);
-  const normalizedLocalCandidates = metadata.localCandidates?.map(prepareTranslatedText);
-  const normalizedGeminiCandidates = metadata.geminiCandidates?.map(prepareTranslatedText);
+  const normalizedLocalCandidates = metadata.localCandidates?.map((val) => (val ? prepareTranslatedText(val) : val));
+  const normalizedGeminiCandidates = metadata.geminiCandidates?.map((val) => (val ? prepareTranslatedText(val) : val));
   const ops = segments.map((segment, index) => (
     prisma.chapterSegment.update({
       where: { id: segment.id },
       data: {
         translatedText: normalizedTexts[index],
         status: 'COMPLETED',
-        needsReview: Boolean(metadata.needsReview),
+        needsReview: metadata.needsReviewByIndex?.[index] ?? Boolean(metadata.needsReview),
         errorMessage: null,
-        translationSource: metadata.source || undefined,
+        translationSource: metadata.sources?.[index] || metadata.source || undefined,
         localCandidate: normalizedLocalCandidates?.[index] || undefined,
         geminiCandidate: normalizedGeminiCandidates?.[index] || undefined,
-        qualityScore: metadata.evaluations?.[index]?.score,
+        qualityScore: metadata.evaluations?.[index]?.score ?? undefined,
         qualityDetails: metadata.evaluations?.[index] || undefined,
       },
     })
@@ -128,6 +161,49 @@ async function saveTranslatedBatch(segments, translatedTexts, userId, chapterId,
     );
   }
   await prisma.$transaction(ops);
+}
+
+function buildGeminiSavePayload(segments, geminiTexts, chapter, qualityProfile = 'balanced', localResultsBySegmentId = null) {
+  const { evaluations: geminiEvaluations } = evaluateTranslatedBatch(segments, geminiTexts, chapter, qualityProfile);
+  const finalTexts = [];
+  const needsReviewByIndex = [];
+  const evaluations = [];
+  const sources = [];
+  const localCandidates = [];
+  const geminiCandidates = [];
+
+  segments.forEach((segment, index) => {
+    const geminiText = geminiTexts[index];
+    const geminiEval = geminiEvaluations[index];
+    const localEntry = localResultsBySegmentId?.get(segment.id);
+
+    if (localEntry) {
+      const comparison = resolveHybridComparison(
+        localEntry.candidate,
+        localEntry.evaluation,
+        geminiText,
+        geminiEval
+      );
+      finalTexts.push(comparison.chosenText);
+      needsReviewByIndex.push(comparison.needsReview);
+      evaluations.push(comparison.evaluation);
+      sources.push(comparison.source);
+      localCandidates.push(localEntry.candidate);
+      geminiCandidates.push(geminiText);
+    } else {
+      finalTexts.push(geminiText);
+      needsReviewByIndex.push(geminiEval.needsReview);
+      evaluations.push({
+        ...geminiEval,
+        decision: geminiEval.passed ? HYBRID_DECISIONS.GEMINI_SELECTED : HYBRID_DECISIONS.HUMAN_REVIEW_REQUIRED,
+      });
+      sources.push('GEMINI');
+      localCandidates.push(undefined);
+      geminiCandidates.push(geminiText);
+    }
+  });
+
+  return { finalTexts, needsReviewByIndex, evaluations, sources, localCandidates, geminiCandidates };
 }
 
 async function markBatchFailed(segments, errorMessage, userId, chapterId, logUsage = true) {
@@ -149,7 +225,15 @@ async function markBatchFailed(segments, errorMessage, userId, chapterId, logUsa
 }
 
 // Dịch lẻ từng đoạn (dùng cho dịch lại 1 đoạn hoặc fallback khi batch JSON bị sai cấu trúc)
-async function translateSegment(segment, chapter, userId, style) {
+async function translateSegment(
+  segment,
+  chapter,
+  userId,
+  style,
+  qualityProfile = 'balanced',
+  localResultsBySegmentId = null,
+  previousTranslatedTail = ''
+) {
   await markBatchProcessing([segment]);
   try {
     const relevantGlossary = filterGlossaryForText(
@@ -157,6 +241,11 @@ async function translateSegment(segment, chapter, userId, style) {
       segment.originalText,
       chapter.novel.sourceLanguage
     );
+    const context = buildRollingContext({
+      novelTitle: chapter.novel.title,
+      novelDescription: chapter.novel.description || '',
+      previousTranslatedTail,
+    });
     let translated;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -165,7 +254,7 @@ async function translateSegment(segment, chapter, userId, style) {
           sourceLang: chapter.novel.sourceLanguage,
           targetLang: chapter.novel.targetLanguage,
           style,
-          context: `Truyện: ${chapter.novel.title}. ${chapter.novel.description || ''}`,
+          context,
           glossary: relevantGlossary,
         });
         translated = prepareTranslatedText(raw);
@@ -174,11 +263,9 @@ async function translateSegment(segment, chapter, userId, style) {
         if (error.code !== 'INVALID_TRANSLATION_TEXT' || attempt === 1) throw error;
       }
     }
-    await saveTranslatedBatch([segment], [translated], userId, chapter.id, true, {
-      source: 'GEMINI',
-      geminiCandidates: [translated],
-    });
-    return { ok: true };
+    const payload = buildGeminiSavePayload([segment], [translated], chapter, qualityProfile, localResultsBySegmentId);
+    await saveTranslatedBatch([segment], payload.finalTexts, userId, chapter.id, true, payload);
+    return { ok: true, lastTranslatedText: payload.finalTexts[0] || translated };
   } catch (err) {
     await markBatchFailed([segment], err.message, userId, chapter.id, true);
     return { ok: false, error: err };
@@ -186,7 +273,15 @@ async function translateSegment(segment, chapter, userId, style) {
 }
 
 // Dịch 1 lô nhiều đoạn qua Gemini trong 1 request; fallback tách lẻ nếu AI lệch format JSON
-async function translateGeminiBatch(segments, chapter, userId, style) {
+async function translateGeminiBatch(
+  segments,
+  chapter,
+  userId,
+  style,
+  qualityProfile = 'balanced',
+  localResultsBySegmentId = null,
+  previousTranslatedTail = ''
+) {
   await markBatchProcessing(segments);
   const combinedText = segments.map((s) => s.originalText).join('\n');
   const relevantGlossary = filterGlossaryForText(
@@ -194,6 +289,11 @@ async function translateGeminiBatch(segments, chapter, userId, style) {
     combinedText,
     chapter.novel.sourceLanguage
   );
+  const context = buildRollingContext({
+    novelTitle: chapter.novel.title,
+    novelDescription: chapter.novel.description || '',
+    previousTranslatedTail,
+  });
 
   try {
     let translatedList;
@@ -204,7 +304,7 @@ async function translateGeminiBatch(segments, chapter, userId, style) {
           sourceLang: chapter.novel.sourceLanguage,
           targetLang: chapter.novel.targetLanguage,
           style,
-          context: `Truyện: ${chapter.novel.title}. ${chapter.novel.description || ''}`,
+          context,
           glossary: relevantGlossary,
         });
         translatedList = rawList.map(prepareTranslatedText);
@@ -213,11 +313,14 @@ async function translateGeminiBatch(segments, chapter, userId, style) {
         if (error.code !== 'INVALID_TRANSLATION_TEXT' || attempt === 1) throw error;
       }
     }
-    await saveTranslatedBatch(segments, translatedList, userId, chapter.id, true, {
-      source: 'GEMINI',
-      geminiCandidates: translatedList,
-    });
-    return { ok: true, count: segments.length, calls: 1 };
+    const payload = buildGeminiSavePayload(segments, translatedList, chapter, qualityProfile, localResultsBySegmentId);
+    await saveTranslatedBatch(segments, payload.finalTexts, userId, chapter.id, true, payload);
+    return {
+      ok: true,
+      count: segments.length,
+      calls: 1,
+      lastTranslatedText: payload.finalTexts[payload.finalTexts.length - 1] || '',
+    };
   } catch (batchErr) {
     // Nếu lỗi quota/mạng thì dừng ngay; chỉ fallback tách lẻ khi lỗi format batch trên > 1 đoạn
     const isFormatIssue = segments.length > 1 && !batchErr.quota && /JSON|translations|thiếu đoạn/i.test(batchErr.message);
@@ -228,6 +331,7 @@ async function translateGeminiBatch(segments, chapter, userId, style) {
 
     let translatedCount = 0;
     let calls = 0;
+    let fallbackTail = previousTranslatedTail;
     for (const seg of segments) {
       if ((await usedToday(userId)) >= DAILY_LIMIT) {
         return {
@@ -238,13 +342,24 @@ async function translateGeminiBatch(segments, chapter, userId, style) {
         };
       }
       calls += 1;
-      const single = await translateSegment(seg, chapter, userId, style);
+      const single = await translateSegment(
+        seg,
+        chapter,
+        userId,
+        style,
+        qualityProfile,
+        localResultsBySegmentId,
+        fallbackTail
+      );
       if (!single.ok) {
         return { ok: false, error: single.error, count: translatedCount, calls };
       }
+      if (single.lastTranslatedText) {
+        fallbackTail = extractContextTail(single.lastTranslatedText);
+      }
       translatedCount += 1;
     }
-    return { ok: true, count: translatedCount, calls };
+    return { ok: true, count: translatedCount, calls, lastTranslatedText: fallbackTail };
   }
 }
 
@@ -269,11 +384,13 @@ router.get('/translation/capabilities', authenticate, async (req, res) => {
       styles: Object.keys(STYLE_GUIDES),
       modes: TRANSLATION_MODES,
       defaultMode: 'gemini',
-      batchMaxChars: Number(process.env.AI_BATCH_MAX_CHARS) || 4000,
+      batchMaxChars: Number(process.env.AI_BATCH_MAX_CHARS) || DEFAULT_BATCH_MAX_CHARS,
+      maxChapterChars: MAX_CHAPTER_CHARS,
+      dailyLimit: DAILY_LIMIT,
       geminiKeyCount: getConfiguredKeys().length,
       localAi,
       qualityGate: {
-        algorithmVersion: 'quality-gate-v1',
+        algorithmVersion: ALGORITHM_VERSION,
         weights: DEFAULT_WEIGHTS,
         profiles: QUALITY_PROFILES,
         defaultProfile: 'balanced',
@@ -299,7 +416,15 @@ router.get('/chapters/:id/segments', authenticate, async (req, res) => {
   }
 });
 
-async function executeTranslationBatchGroup({ batch, chapter, userId, style, mode, qualityProfile }) {
+async function executeTranslationBatchGroup({
+  batch,
+  chapter,
+  userId,
+  style,
+  mode,
+  qualityProfile,
+  initialTail = '',
+}) {
   let localSegments = [];
   let geminiSegments = [];
   let localTranslated = 0;
@@ -309,6 +434,7 @@ async function executeTranslationBatchGroup({ batch, chapter, userId, style, mod
   let stopError = null;
   let qualityAccepted = 0;
   let qualityEscalated = 0;
+  let rollingTail = initialTail;
 
   if (mode === 'local') {
     const localStatus = await getLocalAiStatus();
@@ -331,6 +457,7 @@ async function executeTranslationBatchGroup({ batch, chapter, userId, style, mod
     geminiSegments = batch;
   }
 
+  const localResultsBySegmentId = new Map();
   if (localSegments.length > 0) {
     await markBatchProcessing(localSegments);
     try {
@@ -369,17 +496,31 @@ async function executeTranslationBatchGroup({ batch, chapter, userId, style, mod
               source: 'LOCAL',
               localCandidates: gate.accepted.map((item) => item.translatedText),
               evaluations: gate.accepted.map((item) => item.evaluation),
+              needsReviewByIndex: gate.accepted.map((item) => item.evaluation.needsReview),
             }
           );
+        }
+        for (const item of gate.needsGemini) {
+          localResultsBySegmentId.set(item.segment.id, {
+            candidate: item.localCandidate,
+            evaluation: item.localEvaluation,
+          });
         }
         geminiSegments = gate.needsGemini.map((item) => item.segment);
         qualityAccepted = gate.accepted.length;
         qualityEscalated = gate.needsGemini.length;
         localTranslated = gate.accepted.length;
       } else {
+        const evaluatedLocal = evaluateTranslatedBatch(localSegments, localOutputs, chapter, qualityProfile);
+        const localEvaluations = evaluatedLocal.evaluations.map((item) => ({
+          ...item,
+          decision: item.passed ? HYBRID_DECISIONS.LOCAL_ACCEPTED : HYBRID_DECISIONS.HUMAN_REVIEW_REQUIRED,
+        }));
         await saveTranslatedBatch(localSegments, localOutputs, userId, chapter.id, false, {
           source: 'LOCAL',
           localCandidates: localOutputs,
+          evaluations: localEvaluations,
+          needsReviewByIndex: evaluatedLocal.needsReviewByIndex,
         });
         localTranslated = localSegments.length;
       }
@@ -395,11 +536,42 @@ async function executeTranslationBatchGroup({ batch, chapter, userId, style, mod
   }
 
   if (!stopError && geminiSegments.length > 0) {
+    if (!rollingTail && geminiSegments[0].orderIndex > 0) {
+      const priorSegment = await prisma.chapterSegment.findFirst({
+        where: {
+          chapterId: chapter.id,
+          orderIndex: { lt: geminiSegments[0].orderIndex },
+          status: 'COMPLETED',
+        },
+        orderBy: { orderIndex: 'desc' },
+        select: { translatedText: true },
+      });
+      if (priorSegment?.translatedText) {
+        rollingTail = extractContextTail(priorSegment.translatedText);
+      }
+    }
+
     const packedBatches = packSegmentsIntoBatches(geminiSegments);
-    for (const chunk of packedBatches) {
-      const result = await consumeBatchWithQuota(chunk, chapter, userId, style);
+    const pacingMs = getBatchPacingMs();
+    for (let idx = 0; idx < packedBatches.length; idx += 1) {
+      if (idx > 0 && pacingMs > 0) {
+        await delay(pacingMs);
+      }
+      const chunk = packedBatches[idx];
+      const result = await consumeBatchWithQuota(
+        chunk,
+        chapter,
+        userId,
+        style,
+        qualityProfile,
+        localResultsBySegmentId,
+        rollingTail
+      );
       geminiCalls += result.calls;
       geminiTranslated += result.count;
+      if (result.lastTranslatedText) {
+        rollingTail = extractContextTail(result.lastTranslatedText);
+      }
       if (!result.ok) {
         stopError = result.error;
         break;
@@ -409,7 +581,14 @@ async function executeTranslationBatchGroup({ batch, chapter, userId, style, mod
 
   return {
     localUnavailable: null,
-    localTranslated, geminiTranslated, geminiCalls, fallbackUsed, stopError, qualityAccepted, qualityEscalated,
+    localTranslated,
+    geminiTranslated,
+    geminiCalls,
+    fallbackUsed,
+    stopError,
+    qualityAccepted,
+    qualityEscalated,
+    lastTranslatedText: rollingTail,
   };
 }
 
@@ -517,11 +696,19 @@ router.post('/chapters/:id/translate', authenticate, async (req, res) => {
         const userId = req.user.sub;
         setImmediate(async () => {
           try {
+            let rollingTail = '';
+            const pacingMs = getBatchPacingMs();
             for (let offset = 0; offset < todo.length; offset += MAX_SEGMENTS_PER_REQUEST) {
+              if (offset > 0 && pacingMs > 0) {
+                await delay(pacingMs);
+              }
               const wave = todo.slice(offset, offset + MAX_SEGMENTS_PER_REQUEST);
               const waveResult = await executeTranslationBatchGroup({
-                batch: wave, chapter, userId, style, mode, qualityProfile,
+                batch: wave, chapter, userId, style, mode, qualityProfile, initialTail: rollingTail,
               });
+              if (waveResult.lastTranslatedText) {
+                rollingTail = waveResult.lastTranslatedText;
+              }
               if (waveResult.localUnavailable || waveResult.stopError) break;
             }
           } catch {
@@ -615,9 +802,13 @@ router.post('/chapters/:id/translate', authenticate, async (req, res) => {
 // Dịch lại một đoạn được chọn
 router.post('/segments/:id/retranslate', authenticate, async (req, res) => {
   const requestedStyle = req.body?.style;
+  const qualityProfile = req.body?.qualityProfile || 'balanced';
   const style = requestedStyle === 'literary' ? 'natural' : requestedStyle;
   if (style && !STYLE_GUIDES[style]) {
     return res.status(400).json({ message: 'Phong cách dịch không hợp lệ' });
+  }
+  if (!QUALITY_PROFILES[qualityProfile]) {
+    return res.status(400).json({ message: `Quality profile khong hop le. Chon: ${Object.keys(QUALITY_PROFILES).join(', ')}` });
   }
 
   try {
@@ -630,6 +821,18 @@ router.post('/segments/:id/retranslate', authenticate, async (req, res) => {
     }
     const mutationBlock = getChapterMutationBlock(chapter.status);
     if (mutationBlock) return res.status(409).json({ message: mutationBlock });
+    const priorSegment = segment.orderIndex > 0
+      ? await prisma.chapterSegment.findFirst({
+        where: {
+          chapterId: chapter.id,
+          orderIndex: { lt: segment.orderIndex },
+          status: 'COMPLETED',
+        },
+        orderBy: { orderIndex: 'desc' },
+        select: { translatedText: true },
+      })
+      : null;
+
     const result = await withUserQuotaLock(req.user.sub, async () => {
       if ((await usedToday(req.user.sub)) >= DAILY_LIMIT) {
         return {
@@ -637,7 +840,15 @@ router.post('/segments/:id/retranslate', authenticate, async (req, res) => {
           error: Object.assign(new Error(`Đã đạt giới hạn ${DAILY_LIMIT} lượt gọi AI trong ngày`), { quota: true }),
         };
       }
-      return translateSegment(segment, chapter, req.user.sub, style || chapter.translationStyle || 'natural');
+      return translateSegment(
+        segment,
+        chapter,
+        req.user.sub,
+        style || chapter.translationStyle || 'natural',
+        qualityProfile,
+        null,
+        priorSegment?.translatedText || ''
+      );
     });
     await refreshChapter(chapter.id);
     await runQaForChapter(chapter.id);

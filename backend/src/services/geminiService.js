@@ -187,23 +187,25 @@ function splitIntoSegments(text, maxChars = Number(process.env.AI_SEGMENT_MAX_CH
   const segments = [];
   let cur = '';
   for (const piece of pieces) {
-    if (cur && (cur + '\n' + piece).length > maxChars) {
+    if (cur && (cur + '\n\n' + piece).length > maxChars) {
       segments.push(cur);
       cur = piece;
     } else {
-      cur = cur ? cur + '\n' + piece : piece;
+      cur = cur ? cur + '\n\n' + piece : piece;
     }
   }
   if (cur) segments.push(cur);
   return segments;
 }
 
+const DEFAULT_BATCH_MAX_CHARS = 8000;
+
 /**
  * Gom các đoạn thành từng lô không vượt quá maxBatchChars để tiết kiệm lượt gọi API
  */
-function packSegmentsIntoBatches(segments, maxBatchChars = Number(process.env.AI_BATCH_MAX_CHARS) || 4000) {
+function packSegmentsIntoBatches(segments, maxBatchChars = Number(process.env.AI_BATCH_MAX_CHARS) || DEFAULT_BATCH_MAX_CHARS) {
   if (!Array.isArray(segments) || segments.length === 0) return [];
-  const limit = Math.max(500, Number(maxBatchChars) || 4000);
+  const limit = Math.max(500, Number(maxBatchChars) || DEFAULT_BATCH_MAX_CHARS);
   const batches = [];
   let current = [];
   let currentChars = 0;
@@ -220,6 +222,34 @@ function packSegmentsIntoBatches(segments, maxBatchChars = Number(process.env.AI
   }
   if (current.length > 0) batches.push(current);
   return batches;
+}
+
+/**
+ * Trích phần đuôi bản dịch trước đó để giữ mạch xưng hô giữa các batch mà không tốn nhiều token
+ */
+function extractContextTail(text, maxChars = 420) {
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  if (normalized.length <= maxChars) return normalized;
+  const slice = normalized.slice(-maxChars);
+  const firstSpace = slice.indexOf(' ');
+  const cleanTail = firstSpace > 0 && firstSpace < slice.length - 40
+    ? slice.slice(firstSpace + 1).trim()
+    : slice.trim();
+  return `...${cleanTail}`;
+}
+
+function buildRollingContext({ novelTitle = '', novelDescription = '', previousTranslatedTail = '' } = {}) {
+  const parts = [];
+  if (novelTitle) {
+    const desc = String(novelDescription || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+    parts.push(`Truyện: ${novelTitle}.${desc ? ` ${desc}` : ''}`);
+  }
+  const tail = extractContextTail(previousTranslatedTail);
+  if (tail) {
+    parts.push(`Đoạn liền trước đã dịch (CHỈ ĐỂ THAM KHẢO XƯNG HÔ VÀ MẠCH VĂN, TUYỆT ĐỐI KHÔNG DỊCH LẠI): "${tail}"`);
+  }
+  return parts.join('\n');
 }
 
 /**
@@ -280,8 +310,8 @@ async function translateChapterText({
 Yêu cầu:
 - Phong cách dịch: ${styleGuide}.
 - Bản dịch phải mượt mà, mang văn phong tiểu thuyết, không dịch thô kiểu máy móc.
-- Giữ nguyên cấu trúc phân đoạn, lời thoại nhân vật và ngữ điệu phù hợp.
-${context ? `- Ngữ cảnh truyện: ${context}` : ''}
+- Giữ nguyên cấu trúc phân đoạn, lời thoại nhân vật, đại từ xưng hô thống nhất với ngữ cảnh liền trước (nếu có) và tuyệt đối không dịch lại phần tham khảo.
+${context ? `- Ngữ cảnh truyện:\n${context}` : ''}
 ${glossarySection}
 Nội dung gốc:
 ${text}
@@ -331,9 +361,9 @@ async function translateSegmentBatch({
   const prompt = `Bạn là một dịch giả tiểu thuyết chuyên nghiệp. Hãy dịch toàn bộ danh sách các đoạn sau từ ${fromLang} sang ${toLang} theo đúng mạch truyện liền mạch.
 Yêu cầu:
 - Phong cách dịch: ${styleGuide}.
-- Giữ xưng hô và ngữ điệu nhất quán giữa các đoạn trong cùng lô.
+- Giữ xưng hô, đại từ nhân xưng và mạch truyện nhất quán giữa các đoạn và với phần ngữ cảnh liền trước (nếu có); tuyệt đối không dịch lại phần tham khảo.
 - Trả về đúng một JSON object có khóa "translations" là mảng gồm đủ ${segments.length} phần tử theo thứ tự { "index": số nguyên, "translatedText": chuỗi đã dịch }.
-${context ? `- Ngữ cảnh truyện: ${context}` : ''}
+${context ? `- Ngữ cảnh truyện:\n${context}` : ''}
 ${glossarySection}
 Danh sách các đoạn cần dịch (JSON):
 ${JSON.stringify(payload)}`;
@@ -357,9 +387,12 @@ async function testGeminiConnection() {
 }
 
 module.exports = {
+  DEFAULT_BATCH_MAX_CHARS,
   STYLE_GUIDES,
   TranslationError,
+  buildRollingContext,
   classifyError,
+  extractContextTail,
   filterGlossaryForText,
   generateWithRotation,
   getConfiguredKeys,

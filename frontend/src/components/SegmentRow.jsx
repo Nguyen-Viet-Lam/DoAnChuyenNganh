@@ -1,6 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Clock, Flag, Gauge, Sparkles } from 'lucide-react';
 
+const DECISION_LABELS = {
+  LOCAL_ACCEPTED: 'Dùng Local (đạt ngưỡng)',
+  GEMINI_ESCALATED: 'Chuyển Gemini',
+  GEMINI_SELECTED: 'Chọn Gemini',
+  LOCAL_RETAINED: 'Giữ Local (cần xem lại)',
+  HUMAN_REVIEW_REQUIRED: 'Cần kiểm tra thủ công',
+};
+
+const SOURCE_LABELS = {
+  GEMINI: 'Gemini',
+  LOCAL: 'Local AI',
+  LOCAL_CANDIDATE: 'Ứng viên Local',
+  USER: 'Biên tập viên',
+};
+
 export default function SegmentRow({
   segment,
   sourceLang = 'zh',
@@ -20,7 +35,7 @@ export default function SegmentRow({
     // Prop changes here come from AI retranslation or a server refresh.
     // oxlint-disable-next-line react/set-state-in-effect
     setText(segment.translatedText || '');
-  }, [segment.translatedText]);
+  }, [segment.translatedText, segment.updatedAt]);
 
   useEffect(() => () => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
@@ -112,8 +127,17 @@ export default function SegmentRow({
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium uppercase tracking-wide text-[#9fc7b8]">Bản dịch ({targetLang})</span>
               {qualityScore !== null && (
-                <span className={`inline-flex min-h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold tabular-nums ${scoreTone}`} title="Quality Gate: thuật ngữ, bao phủ, thực thể, độ tự nhiên và cấu trúc">
-                  <Gauge className="h-3.5 w-3.5" /> {qualityScore}/100
+                <span
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold tabular-nums ${scoreTone}`}
+                  title="Điểm kiểm tra tự động dựa trên 5 tiêu chí có trọng số (không phải AI xác nhận đúng)"
+                >
+                  <Gauge className="h-3.5 w-3.5" /> Điểm kiểm tra tự động: {qualityScore}/100
+                  {qualityDetails?.threshold ? ` (ngưỡng ${qualityDetails.threshold})` : ''}
+                </span>
+              )}
+              {qualityDetails && qualityDetails.passed === false && (
+                <span className="inline-flex min-h-7 items-center rounded-lg border border-amber-500/40 bg-[#3a3020] px-2 text-[11px] font-medium text-amber-200">
+                  Cần kiểm tra thủ công
                 </span>
               )}
             </div>
@@ -157,35 +181,43 @@ export default function SegmentRow({
             className="editor-translation-input w-full resize-y rounded-xl border p-3.5 text-sm leading-7 transition-all focus:outline-none"
           />
 
-          {(segment.localCandidate || segment.geminiCandidate) && (
+          {(segment.localCandidate || segment.geminiCandidate || qualityDetails?.metrics) && (
             <div className="editor-candidate-box mt-3 rounded-xl border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#e3e2da]">So sánh đầu ra</span>
-                <span className="text-[11px] text-[#aeb9b3]">Nguồn đang dùng: {segment.translationSource || 'chưa xác định'}</span>
+                <span className="text-xs font-medium text-[#e3e2da]">
+                  Điểm kiểm tra tự động
+                  {qualityDetails?.decision ? ` · ${DECISION_LABELS[qualityDetails.decision] || qualityDetails.decision}` : ''}
+                </span>
+                <span className="text-[11px] text-[#aeb9b3]">
+                  Nguồn: {SOURCE_LABELS[segment.translationSource] || segment.translationSource || 'chưa xác định'}
+                  {qualityDetails ? ` · ${qualityDetails.passed ? 'Đạt ngưỡng' : 'Chưa đạt ngưỡng'}` : ''}
+                </span>
               </div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {segment.localCandidate && (
-                  <button type="button" disabled={readOnly} onClick={() => applyCandidate(segment.localCandidate)} className="min-h-9 rounded-lg border border-[#3a4943] bg-[#18201d] px-3 text-xs font-medium text-[#e3e2da] hover:border-[#9fc7b8]/40 disabled:opacity-50">
-                    Dùng bản Local
-                  </button>
-                )}
-                {segment.geminiCandidate && (
-                  <button type="button" disabled={readOnly} onClick={() => applyCandidate(segment.geminiCandidate)} className="min-h-9 rounded-lg border border-[#9fc7b8]/30 bg-[#26362d] px-3 text-xs font-medium text-[#b8dacd] hover:border-[#9fc7b8]/55 disabled:opacity-50">
-                    Dùng bản Gemini
-                  </button>
-                )}
-              </div>
+              {(segment.localCandidate || segment.geminiCandidate) && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {segment.localCandidate && (
+                    <button type="button" disabled={readOnly} onClick={() => applyCandidate(segment.localCandidate)} className="min-h-9 rounded-lg border border-[#3a4943] bg-[#18201d] px-3 text-xs font-medium text-[#e3e2da] hover:border-[#9fc7b8]/40 disabled:opacity-50">
+                      Dùng bản Local
+                    </button>
+                  )}
+                  {segment.geminiCandidate && (
+                    <button type="button" disabled={readOnly} onClick={() => applyCandidate(segment.geminiCandidate)} className="min-h-9 rounded-lg border border-[#9fc7b8]/30 bg-[#26362d] px-3 text-xs font-medium text-[#b8dacd] hover:border-[#9fc7b8]/55 disabled:opacity-50">
+                      Dùng bản Gemini
+                    </button>
+                  )}
+                </div>
+              )}
               {qualityDetails?.metrics && (
                 <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-[#aeb9b3] sm:grid-cols-5">
                   {[
-                    ['Thuật ngữ', qualityDetails.metrics.terminology?.score],
-                    ['Bao phủ', qualityDetails.metrics.coverage?.score],
-                    ['Thực thể', qualityDetails.metrics.entities?.score],
-                    ['Tự nhiên', qualityDetails.metrics.fluency?.score],
-                    ['Cấu trúc', qualityDetails.metrics.structure?.score],
-                  ].map(([label, value]) => (
+                    ['Thuật ngữ', qualityDetails.metrics.terminology?.score, qualityDetails.weights?.terminology ?? 0.3],
+                    ['Bao phủ', qualityDetails.metrics.coverage?.score, qualityDetails.weights?.coverage ?? 0.25],
+                    ['Thực thể', qualityDetails.metrics.entities?.score, qualityDetails.weights?.entities ?? 0.2],
+                    ['Tự nhiên', qualityDetails.metrics.fluency?.score, qualityDetails.weights?.fluency ?? 0.15],
+                    ['Cấu trúc', qualityDetails.metrics.structure?.score, qualityDetails.weights?.structure ?? 0.1],
+                  ].map(([label, value, weight]) => (
                     <span key={label} className="rounded-lg bg-[#18201d] px-2 py-1.5 text-center">
-                      {label} <strong className="text-[#e3e2da]">{Math.round(value ?? 0)}</strong>
+                      {label} ({Math.round(Number(weight) * 100)}%) <strong className="block text-[#e3e2da]">{Math.round(value ?? 0)}</strong>
                     </span>
                   ))}
                 </div>

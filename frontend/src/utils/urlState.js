@@ -1,15 +1,25 @@
-export function readAppUrl() {
-  const params = new URLSearchParams(window.location.search);
+const ALLOWED_VIEWS = new Set(['dashboard', 'reader', 'collaboration', 'library', 'editor']);
+const CHAPTER_SCOPED_VIEWS = new Set(['editor', 'reader']);
+
+export function parseAppUrl(search = '') {
+  const rawSearch = String(search || '');
+  const query = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch;
+  const params = new URLSearchParams(query);
   const standaloneReader = params.has('reader');
   const rawView = params.get('view');
-  const allowedViews = new Set(['dashboard', 'reader', 'collaboration', 'library', 'editor']);
-  const view = standaloneReader ? 'reader' : (allowedViews.has(rawView) ? rawView : 'library');
+  const view = standaloneReader ? 'reader' : (ALLOWED_VIEWS.has(rawView) ? rawView : 'library');
+  const allowChapter = standaloneReader || CHAPTER_SCOPED_VIEWS.has(view);
+
   return {
     view,
-    chapterId: params.get('chapter') || null,
-    novelId: params.get('novel') || null,
+    chapterId: allowChapter ? (params.get('chapter') || null) : null,
+    novelId: view === 'reader' ? (params.get('novel') || null) : null,
     standaloneReader,
   };
+}
+
+export function readAppUrl() {
+  return parseAppUrl(window.location.search);
 }
 
 export function pushAppUrl(paramsMap, { replace = false } = {}) {
@@ -23,4 +33,3 @@ export function pushAppUrl(paramsMap, { replace = false } = {}) {
   if (url.search === window.location.search) return;
   window.history[replace ? 'replaceState' : 'pushState'](null, '', `${url.pathname}${url.search}${url.hash}`);
 }
-
