@@ -1,0 +1,10 @@
+# Heavy ML & evaluation dependencies for Google Colab / GPU training only.
+# Keep ai-worker/requirements.txt lightweight for FastAPI runtime or CPU inference checks.
+torch>=2.4.0
+transformers>=4.46.0,<5.0.0
+datasets>=3.0.0
+accelerate>=1.0.0
+sentencepiece>=0.2.0
+sacrebleu>=2.4.0
+protobuf>=5.0.0
+
