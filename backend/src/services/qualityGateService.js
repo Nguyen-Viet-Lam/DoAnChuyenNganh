@@ -1,4 +1,8 @@
-const { MOJIBAKE_PATTERN } = require('../utils/textNormalization');
+const {
+  MOJIBAKE_PATTERN,
+  countCjkCharacters,
+  extractNumericTokens,
+} = require('../utils/textNormalization');
 
 const ALGORITHM_VERSION = 'quality-gate-v2';
 
@@ -81,7 +85,7 @@ function scoreTerminology(sourceText, translatedText, glossaryTerms, sourceLangu
 }
 
 function extractNumbers(text) {
-  return [...new Set((normalizeText(text).match(/\d+(?:[.,]\d+)?%?/g) || []))];
+  return extractNumericTokens(normalizeText(text), { includePercent: true });
 }
 
 function extractEntities(text) {
@@ -122,7 +126,7 @@ function scoreCoverage(sourceText, translatedText, sourceLanguage) {
 function scoreFluency(translatedText, targetLanguage = 'vi') {
   const output = normalizeText(translatedText);
   if (!output) return { score: 0, sourceScriptRatio: 1, repeatedPhrases: 0 };
-  const cjk = countMatches(output, /[\u3400-\u9fff]/gu);
+  const cjk = countCjkCharacters(output);
   const letters = Math.max(countMatches(output, /\p{L}/gu), 1);
   const sourceScriptRatio = targetLanguage === 'vi' ? cjk / letters : 0;
   const words = output.toLocaleLowerCase().split(/\s+/).filter(Boolean);

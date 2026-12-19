@@ -1,3 +1,5 @@
+const { summarizeNovelProgress } = require('./chapterOrdering');
+
 const CHAPTER_STATUS_KEYS = ['DRAFT', 'TRANSLATING', 'PARTIAL', 'TRANSLATED', 'REVIEWED', 'FAILED', 'PUBLISHED'];
 
 function summarizeOwnedProjects(novels = []) {
@@ -25,12 +27,18 @@ function summarizeOwnedProjects(novels = []) {
         if (segment.status === 'FAILED') failedSegments += 1;
       }
     }
+    const overview = summarizeNovelProgress(novel.chapters || []);
     return {
       id: novel.id,
       title: novel.title,
       updatedAt: novel.updatedAt,
       totalChapters: novel.chapters?.length || 0,
-      progressPercent: projectSegments ? Math.round((projectCompleted / projectSegments) * 100) : 0,
+      progressPercent: overview.progressPercent,
+      translationPhase: overview.translationPhase,
+      translatingChapters: overview.translatingChapters,
+      translatedChapters: overview.translatedChapters,
+      reviewedChapters: overview.reviewedChapters,
+      publishedChapters: overview.publishedChapters,
     };
   });
 

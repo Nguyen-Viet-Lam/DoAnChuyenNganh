@@ -44,12 +44,48 @@ test('critical workflow: create, review, publish, read and save progress', { ski
     const login = await request(app).post('/api/auth/login').send({ email, password });
     assert.equal(login.status, 200, login.text);
     assert.ok(login.body.token);
+    const setCookies = login.headers['set-cookie'] || [];
+    const authCookieHeader = setCookies.find((item) => item.startsWith('nv_token='));
+    const csrfCookieHeader = setCookies.find((item) => item.startsWith('nv_csrf='));
+    assert.ok(authCookieHeader && /HttpOnly/i.test(authCookieHeader), 'Expected HttpOnly nv_token cookie');
+    assert.ok(csrfCookieHeader, 'Expected nv_csrf cookie');
     return login.body.token;
   }
 
   try {
-    const ownerToken = await registerAndLogin(ownerEmail, 'Integration Owner');
+    let ownerToken = await registerAndLogin(ownerEmail, 'Integration Owner');
     const outsiderToken = await registerAndLogin(outsiderEmail, 'Integration Outsider');
+
+    // Verify HttpOnly cookie + double-submit CSRF flow via cookie-only agent
+    const cookieAgent = request.agent(app);
+    const agentLogin = await cookieAgent.post('/api/auth/login').send({ email: ownerEmail, password });
+    assert.equal(agentLogin.status, 200, agentLogin.text);
+    const csrfPair = (agentLogin.headers['set-cookie'] || []).find((c) => c.startsWith('nv_csrf=')) || '';
+    const csrfValue = csrfPair.split(';')[0].split('=')[1];
+    assert.ok(csrfValue);
+
+    const cookieMe = await cookieAgent.get('/api/auth/me');
+    assert.equal(cookieMe.status, 200, cookieMe.text);
+
+    const missingCsrf = await cookieAgent.put('/api/auth/profile').send({ displayName: 'CSRF Blocked' });
+    assert.equal(missingCsrf.status, 403, missingCsrf.text);
+    assert.equal(missingCsrf.body.code, 'CSRF_INVALID');
+
+    const withCsrf = await cookieAgent
+      .put('/api/auth/profile')
+      .set('X-CSRF-Token', csrfValue)
+      .send({ displayName: 'Integration Owner Cookie' });
+    assert.equal(withCsrf.status, 200, withCsrf.text);
+
+    const agentLogout = await cookieAgent.post('/api/auth/logout').set('X-CSRF-Token', csrfValue);
+    assert.equal(agentLogout.status, 200, agentLogout.text);
+    const cookieAfterLogoutMe = await cookieAgent.get('/api/auth/me');
+    assert.equal(cookieAfterLogoutMe.status, 401, cookieAfterLogoutMe.text);
+
+    // Re-authenticate Bearer token since logout incremented tokenVersion
+    const freshOwnerLogin = await request(app).post('/api/auth/login').send({ email: ownerEmail, password });
+    assert.equal(freshOwnerLogin.status, 200, freshOwnerLogin.text);
+    ownerToken = freshOwnerLogin.body.token;
 
     const badCoverResponse = await request(app)
       .post('/api/novels')
@@ -72,6 +108,15 @@ test('critical workflow: create, review, publish, read and save progress', { ski
       });
     assert.equal(novelResponse.status, 201, novelResponse.text);
     const novelId = novelResponse.body.data.id;
+
+    const listNovelsRes = await request(app)
+      .get('/api/novels')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(listNovelsRes.status, 200, listNovelsRes.text);
+    const listedNovel = listNovelsRes.body.data.find((item) => item.id === novelId);
+    assert.ok(listedNovel);
+    assert.equal(typeof listedNovel.totalGlossaryTerms, 'number');
+    assert.equal(typeof listedNovel.progressPercent, 'number');
 
     const forbidden = await request(app)
       .get(`/api/novels/${novelId}`)
@@ -276,6 +321,28 @@ test('collaboration, optimistic lock, glossary, async translation lock and admin
       .send({ chapterNumber: 1, title: 'Chương 1', originalContent: '萧炎看着远方。' });
     assert.equal(draftChapRes.status, 201, draftChapRes.text);
     const chapterId = draftChapRes.body.data.id;
+
+    const adminHeaders = { Authorization: `Bearer ${admin.token}` };
+    for (const [path, body] of [
+      ['/api/novels', { title: 'Admin must not create' }],
+      [`/api/novels/${novelId}/chapters`, { title: 'Admin draft', originalContent: 'text' }],
+      [`/api/chapters/${chapterId}/translate`, {}],
+      ['/api/segments/not-a-segment/retranslate', {}],
+      ['/api/ai/quick-translate', { text: 'hello' }],
+      [`/api/editor/chapters/${chapterId}/complete-review`, {}],
+    ]) {
+      const denied = await request(app).post(path).set(adminHeaders).send(body);
+      assert.equal(denied.status, 403, `Admin contributor action must be denied: ${path}`);
+    }
+    const authors = await request(app).get('/api/admin/users?kind=authors').set(adminHeaders);
+    assert.equal(authors.status, 200);
+    assert.ok(authors.body.data.some((u) => u.id === owner.user.id));
+    assert.ok(authors.body.data.every((u) => u.role === 'USER' && u.totalNovels > 0));
+    const ownerWorks = await request(app).get(`/api/novels?uploaderId=${owner.user.id}`).set(adminHeaders);
+    assert.equal(ownerWorks.status, 200);
+    assert.ok(ownerWorks.body.data.every((n) => n.uploaderId === owner.user.id));
+    const adminEdit = await request(app).put(`/api/novels/${novelId}`).set(adminHeaders).send({ title: `Moderated ${runId}` });
+    assert.equal(adminEdit.status, 200);
 
     const seg = await prisma.chapterSegment.create({
       data: {

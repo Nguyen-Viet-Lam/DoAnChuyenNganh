@@ -20,6 +20,21 @@ function normalizeTranslatedText(value) {
 }
 
 const MOJIBAKE_PATTERN = /(?:Ã[^\s]|Ä.|Æ.|áº|á»|â€|ï¿½|\uFFFD)/u;
+const CJK_CHAR_PATTERN = /[\u3400-\u9fff]/gu;
+const CJK_RUN_PATTERN = /[\u3400-\u9fff]{2,}/u;
+
+function countCjkCharacters(value) {
+  return [...String(value || '').matchAll(CJK_CHAR_PATTERN)].length;
+}
+
+function hasUntranslatedCjk(value) {
+  return CJK_RUN_PATTERN.test(String(value || ''));
+}
+
+function extractNumericTokens(value, { includePercent = false } = {}) {
+  const pattern = includePercent ? /\d+(?:[.,]\d+)?%?/g : /\d+(?:[.,]\d+)*/g;
+  return [...new Set(String(value || '').match(pattern) || [])];
+}
 
 function findVietnameseTextProblem(value) {
   const text = String(value ?? '');
@@ -47,8 +62,13 @@ function prepareTranslatedText(value) {
 }
 
 module.exports = {
+  CJK_CHAR_PATTERN,
+  CJK_RUN_PATTERN,
   MOJIBAKE_PATTERN,
+  countCjkCharacters,
+  extractNumericTokens,
   findVietnameseTextProblem,
+  hasUntranslatedCjk,
   normalizeTranslatedText,
   prepareTranslatedText,
 };

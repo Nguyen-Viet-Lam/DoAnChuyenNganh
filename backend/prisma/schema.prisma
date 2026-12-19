@@ -74,6 +74,18 @@ enum OtpPurpose {
   RESET_PASSWORD
 }
 
+enum ModerationTargetType {
+  USER
+  NOVEL
+}
+
+enum ModerationAction {
+  LOCK_USER
+  UNLOCK_USER
+  SUSPEND_NOVEL
+  RESTORE_NOVEL
+}
+
 model User {
   id              String    @id @default(uuid())
   email           String    @unique
@@ -92,6 +104,8 @@ model User {
   readingProgress    ReadingProgress[]
   projectMemberships ProjectMember[]
   emailOtps          EmailOtp[]
+  moderationActions  ModerationLog[]   @relation("AdminModerationLogs")
+  moderationHistory  ModerationLog[]   @relation("TargetUserModerationLogs")
 
   @@map("users")
 }
@@ -133,18 +147,22 @@ model Novel {
   coverUrl       String?
   sourceLanguage String      @default("zh")
   targetLanguage String      @default("vi")
-  status         NovelStatus @default(ONGOING)
-  visibility     NovelVisibility @default(PRIVATE)
-  uploaderId     String
-  uploader       User        @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  status          NovelStatus     @default(ONGOING)
+  visibility      NovelVisibility @default(PRIVATE)
+  isSuspended     Boolean         @default(false)
+  suspendedReason String?         @db.Text
+  suspendedAt     DateTime?
+  uploaderId      String
+  uploader        User            @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   genres          NovelGenre[]
   chapters        Chapter[]
   glossaryTerms   GlossaryTerm[]
   readingProgress ReadingProgress[]
   members         ProjectMember[]
+  moderationLogs  ModerationLog[]
 
   @@map("novels")
 }
@@ -286,4 +304,27 @@ model ReadingProgress {
   @@unique([userId, novelId])
   @@index([userId, updatedAt])
   @@map("reading_progress")
+}
+
+model ModerationLog {
+  id             String               @id @default(uuid())
+  adminId        String
+  admin          User                 @relation("AdminModerationLogs", fields: [adminId], references: [id], onDelete: Cascade)
+  targetType     ModerationTargetType
+  action         ModerationAction
+  targetUserId   String?
+  targetUser     User?                @relation("TargetUserModerationLogs", fields: [targetUserId], references: [id], onDelete: SetNull)
+  targetNovelId  String?
+  targetNovel    Novel?               @relation(fields: [targetNovelId], references: [id], onDelete: SetNull)
+  targetLabel    String
+  reason         String               @db.Text
+  notifiedEmail  String?
+  emailDelivered Boolean              @default(false)
+  createdAt      DateTime             @default(now())
+
+  @@index([createdAt])
+  @@index([targetType, createdAt])
+  @@index([targetNovelId])
+  @@index([targetUserId])
+  @@map("moderation_logs")
 }

@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const prisma = require('../prismaClient');
+const { extractNumericTokens, hasUntranslatedCjk } = require('../utils/textNormalization');
 
 const DEFAULT_SHORT_RATIO = 0.25;
 const DEFAULT_MIN_SOURCE_LENGTH = 20;
@@ -82,7 +83,7 @@ function inspectSegment(segment, glossary, sourceLanguage, options = {}) {
     }
   }
 
-  if (translated && sourceLanguage === 'zh' && /[\u3400-\u9fff]{2,}/u.test(segment.translatedText || '')) {
+  if (translated && sourceLanguage === 'zh' && hasUntranslatedCjk(segment.translatedText)) {
     issues.push({
       type: 'UNTRANSLATED_SOURCE',
       severity: 'WARNING',
@@ -92,7 +93,7 @@ function inspectSegment(segment, glossary, sourceLanguage, options = {}) {
   }
 
   if (translated) {
-    const sourceNumbers = [...new Set((String(segment.originalText || '').match(/\d+(?:[.,]\d+)*/g) || []))];
+    const sourceNumbers = extractNumericTokens(segment.originalText);
     const missingNumbers = sourceNumbers.filter((num) => !String(segment.translatedText || '').includes(num));
     if (missingNumbers.length > 0) {
       issues.push({

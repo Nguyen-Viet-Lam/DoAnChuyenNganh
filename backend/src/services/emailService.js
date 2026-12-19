@@ -1,9 +1,11 @@
 const crypto = require('node:crypto');
 const nodemailer = require('nodemailer');
-
-const OTP_TTL_MINUTES = 10;
-const OTP_RESEND_COOLDOWN_SECONDS = 60;
-const OTP_MAX_ATTEMPTS = 5;
+const {
+  OTP_MAX_ATTEMPTS,
+  OTP_RESEND_COOLDOWN_SECONDS,
+  OTP_TTL_MINUTES,
+  getSmtpConfig,
+} = require('../config/mail');
 
 let testEmailSink = null;
 
@@ -34,23 +36,6 @@ function verifyOtpHash({ userId, purpose, code, expectedHash }) {
   const b = Buffer.from(String(expectedHash || ''), 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
-}
-
-function getSmtpConfig() {
-  const user = String(process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
-  const pass = String(process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
-  const host = String(process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-  const port = Number(process.env.SMTP_PORT) || 465;
-  const from = String(process.env.SMTP_FROM || user).trim();
-  return {
-    configured: Boolean(user && pass),
-    host,
-    port,
-    secure: port === 465,
-    user,
-    pass,
-    from,
-  };
 }
 
 function escapeHtml(value) {
@@ -95,6 +80,134 @@ function buildOtpMailContent({ displayName, code, purpose }) {
   `;
 
   return { subject, text, html };
+}
+
+const ADMIN_NOTICE_META = Object.freeze({
+  LOCK_USER: {
+    subject: '[NovelVerse AI] Thông báo tạm khóa tài khoản',
+    heading: 'Tài khoản của bạn đã bị tạm khóa',
+    intro: 'Quản trị viên hệ thống NovelVerse AI vừa tạm khóa quyền truy cập tài khoản của bạn.',
+    accent: '#b91c1c',
+    badge: 'Tạm khóa tài khoản',
+  },
+  UNLOCK_USER: {
+    subject: '[NovelVerse AI] Thông báo mở khóa tài khoản',
+    heading: 'Tài khoản của bạn đã được mở khóa',
+    intro: 'Tài khoản NovelVerse AI của bạn đã được quản trị viên khôi phục quyền hoạt động.',
+    accent: '#0f766e',
+    badge: 'Mở khóa tài khoản',
+  },
+  SUSPEND_NOVEL: {
+    subject: '[NovelVerse AI] Thông báo đình chỉ hiển thị tác phẩm',
+    heading: 'Tác phẩm của bạn đã bị tạm đình chỉ',
+    intro: 'Quản trị viên đã tạm đình chỉ hiển thị công khai một tác phẩm thuộc dự án của bạn.',
+    accent: '#b45309',
+    badge: 'Đình chỉ tác phẩm',
+  },
+  RESTORE_NOVEL: {
+    subject: '[NovelVerse AI] Thông báo khôi phục hiển thị tác phẩm',
+    heading: 'Tác phẩm của bạn đã được khôi phục',
+    intro: 'Quản trị viên đã gỡ bỏ trạng thái đình chỉ cho tác phẩm của bạn trên NovelVerse AI.',
+    accent: '#0f766e',
+    badge: 'Khôi phục tác phẩm',
+  },
+});
+
+function buildAdminNoticeMailContent({ displayName, action, targetLabel, reason }) {
+  const meta = ADMIN_NOTICE_META[action] || ADMIN_NOTICE_META.SUSPEND_NOVEL;
+  const safeName = escapeHtml(displayName || 'bạn');
+  const safeTarget = escapeHtml(targetLabel || '');
+  const safeReason = escapeHtml(reason || 'Không có ghi chú bổ sung');
+
+  const text = [
+    `Xin chào ${displayName || 'bạn'},`,
+    '',
+    meta.intro,
+    targetLabel ? `Đối tượng áp dụng: ${targetLabel}` : '',
+    `Lý do / ghi chú từ quản trị viên: ${reason || 'Không có ghi chú bổ sung'}`,
+    '',
+    'Nếu bạn cần giải trình hoặc hỗ trợ thêm, vui lòng phản hồi trực tiếp email này hoặc liên hệ quản trị viên NovelVerse AI.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #18201d; border: 1px solid #d7e2dd; border-radius: 14px; overflow: hidden;">
+      <div style="background: #18201d; color: #e3e2da; padding: 20px 24px;">
+        <div style="font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #9fc7b8;">NovelVerse AI · Thông báo kiểm duyệt</div>
+        <h2 style="margin: 8px 0 0; font-size: 20px;">${escapeHtml(meta.heading)}</h2>
+      </div>
+      <div style="padding: 22px 24px; background: #ffffff;">
+        <p style="margin-top: 0;">Xin chào <strong>${safeName}</strong>,</p>
+        <p style="line-height: 1.6; color: #33413c;">${escapeHtml(meta.intro)}</p>
+        <div style="margin: 16px 0; padding: 14px 16px; border-radius: 10px; background: #f4f7f5; border-left: 4px solid ${meta.accent};">
+          <div style="font-size: 12px; font-weight: bold; color: ${meta.accent}; text-transform: uppercase; margin-bottom: 6px;">${escapeHtml(meta.badge)}</div>
+          ${safeTarget ? `<div style="margin-bottom: 6px;"><strong>Đối tượng:</strong> ${safeTarget}</div>` : ''}
+          <div><strong>Lý do / ghi chú:</strong> ${safeReason}</div>
+        </div>
+        <p style="font-size: 13px; color: #52635c; line-height: 1.6; margin-bottom: 0;">
+          Nếu bạn có thắc mắc hoặc cần khiếu nại, vui lòng phản hồi email này để làm việc với quản trị viên NovelVerse AI.
+        </p>
+      </div>
+    </div>
+  `;
+
+  return { subject: meta.subject, text, html };
+}
+
+async function sendAdminNoticeEmail(
+  { to, displayName, action, targetLabel, reason },
+  transportOverride = null
+) {
+  if (!to) {
+    return { delivered: false, deliveryMode: 'skipped', error: 'Thiếu địa chỉ email người nhận' };
+  }
+
+  const { subject, text, html } = buildAdminNoticeMailContent({
+    displayName,
+    action,
+    targetLabel,
+    reason,
+  });
+
+  if (testEmailSink) {
+    await testEmailSink({ to, displayName, action, targetLabel, reason, subject, deliveryMode: 'test-sink' });
+    return { delivered: true, deliveryMode: 'test-sink' };
+  }
+
+  const smtp = getSmtpConfig();
+  if (smtp.configured || transportOverride) {
+    try {
+      const transporter =
+        transportOverride ||
+        nodemailer.createTransport({
+          host: smtp.host,
+          port: smtp.port,
+          secure: smtp.secure,
+          auth: {
+            user: smtp.user,
+            pass: smtp.pass,
+          },
+        });
+      await transporter.sendMail({
+        from: smtp.from || smtp.user,
+        to,
+        subject,
+        text,
+        html,
+      });
+      return { delivered: true, deliveryMode: 'smtp' };
+    } catch (error) {
+      return { delivered: false, deliveryMode: 'smtp-error', error: error.message };
+    }
+  }
+
+  if (process.env.NODE_ENV !== 'test') {
+    console.info(
+      `[MAIL-ADMIN-DEV-FALLBACK] action=${action} to=${to} target="${targetLabel}" reason="${reason}"`
+    );
+  }
+  return { delivered: true, deliveryMode: 'console-fallback' };
 }
 
 async function sendOtpEmail({ to, displayName, code, purpose }, transportOverride = null) {
@@ -144,10 +257,12 @@ module.exports = {
   OTP_MAX_ATTEMPTS,
   OTP_RESEND_COOLDOWN_SECONDS,
   OTP_TTL_MINUTES,
+  buildAdminNoticeMailContent,
   buildOtpMailContent,
   generateOtpCode,
   getSmtpConfig,
   hashOtpCode,
+  sendAdminNoticeEmail,
   sendOtpEmail,
   setTestEmailSink,
   verifyOtpHash,

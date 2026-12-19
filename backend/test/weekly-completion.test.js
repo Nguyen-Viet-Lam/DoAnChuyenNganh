@@ -30,5 +30,27 @@ test('user dashboard only summarizes the supplied owned projects', () => {
   assert.equal(summary.completedSegments, 2);
   assert.equal(summary.failedSegments, 1);
   assert.equal(summary.openQaIssues, 1);
-  assert.equal(summary.projects[0].progressPercent, 67);
+  assert.equal(summary.projects[0].progressPercent, 100);
+  assert.equal(summary.projects[0].translationPhase, 'NEEDS_ATTENTION');
+});
+
+test('novel progress is chapter-weighted and exposes the current translation phase', () => {
+  const { summarizeNovelProgress } = require('../src/utils/chapterOrdering');
+  const mixed = summarizeNovelProgress([
+    { status: 'REVIEWED', segments: [{ status: 'COMPLETED' }] },
+    { status: 'TRANSLATING', segments: [{ status: 'COMPLETED' }, { status: 'PROCESSING' }] },
+    { status: 'DRAFT', segments: [] },
+    { status: 'DRAFT', segments: [] },
+  ]);
+  assert.equal(mixed.progressPercent, 38); // (1 + 0.5 + 0 + 0) / 4
+  assert.equal(mixed.translationPhase, 'TRANSLATING');
+  assert.equal(mixed.translatingChapters, 1);
+  assert.equal(mixed.reviewedChapters, 1);
+
+  assert.equal(summarizeNovelProgress([{ status: 'DRAFT', segments: [] }]).translationPhase, 'NOT_STARTED');
+  assert.equal(summarizeNovelProgress([]).translationPhase, 'EMPTY');
+  assert.equal(
+    summarizeNovelProgress([{ status: 'PUBLISHED', segments: [] }, { status: 'PUBLISHED', segments: [] }]).translationPhase,
+    'PUBLISHED'
+  );
 });

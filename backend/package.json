@@ -17,7 +17,7 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "prisma db seed",
-    "db:seed:demo": "node prisma/seed-demo-library.js"
+    "db:seed:demo": "node prisma/seed-realistic-demo.js"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",

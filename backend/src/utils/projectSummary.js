@@ -1,5 +1,5 @@
 const { roleFromNovel } = require('./permissions');
-const { summarizeChapterProgress } = require('./chapterOrdering');
+const { summarizeNovelProgress } = require('./chapterOrdering');
 
 function formatProjectListItem(project, user) {
   const accessRole = roleFromNovel(project, user) || 'PUBLIC';
@@ -8,12 +8,8 @@ function formatProjectListItem(project, user) {
     ? project.chapters
     : project.chapters.filter((chapter) => chapter.status === 'PUBLISHED');
 
-  const segments = visibleChapters.flatMap((chapter) => chapter.segments || []);
-  const progress = summarizeChapterProgress(segments);
-  const chapterStatuses = visibleChapters.reduce((acc, chapter) => {
-    acc[chapter.status] = (acc[chapter.status] || 0) + 1;
-    return acc;
-  }, {});
+  const progress = summarizeNovelProgress(visibleChapters);
+  const chapterStatuses = progress.chapterStatuses;
 
   return {
     id: project.id,
