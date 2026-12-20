@@ -63,40 +63,79 @@ function getQualityProfile(profile = 'balanced') {
   return QUALITY_PROFILES[profile] || QUALITY_PROFILES.balanced;
 }
 
+function escapeRegex(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function getRelevantTerms(glossaryTerms, sourceText, sourceLanguage = 'zh') {
-  const source = normalizeText(sourceText).toLocaleLowerCase();
+  const source = normalizeText(sourceText);
+  const lowerSource = source.toLocaleLowerCase();
   return (glossaryTerms || []).filter((term) => {
     const original = normalizeText(
       sourceLanguage === 'en' ? term.originalTerm : (term.originalTerm || term.sourceTerm)
-    ).toLocaleLowerCase();
-    return original && source.includes(original);
+    );
+    if (!original) return false;
+    if (sourceLanguage === 'en') {
+      return new RegExp(`(^|\\W)${escapeRegex(original)}(?=\\W|$)`, 'iu').test(source);
+    }
+    return lowerSource.includes(original.toLocaleLowerCase());
   });
 }
 
 function scoreTerminology(sourceText, translatedText, glossaryTerms, sourceLanguage) {
   const relevant = getRelevantTerms(glossaryTerms, sourceText, sourceLanguage);
-  if (relevant.length === 0) return { score: 100, matched: 0, total: 0 };
+  if (relevant.length === 0) return { score: 100, matched: 0, total: 0, missingTerms: [] };
   const output = normalizeText(translatedText).toLocaleLowerCase();
-  const matched = relevant.filter((term) => {
+  const missingTerms = [];
+  let matched = 0;
+  for (const term of relevant) {
     const expected = normalizeText(term.vietnameseTerm).toLocaleLowerCase();
-    return expected && output.includes(expected);
-  }).length;
-  return { score: clamp((matched / relevant.length) * 100), matched, total: relevant.length };
+    if (expected && output.includes(expected)) {
+      matched += 1;
+    } else {
+      missingTerms.push({
+        originalTerm: term.originalTerm || term.sourceTerm,
+        vietnameseTerm: term.vietnameseTerm,
+      });
+    }
+  }
+  return { score: clamp((matched / relevant.length) * 100), matched, total: relevant.length, missingTerms };
 }
 
 function extractNumbers(text) {
   return extractNumericTokens(normalizeText(text), { includePercent: true });
 }
 
-function extractEntities(text) {
+const ENGLISH_PRONOUN_CAPITALS = new Set(['I', "I'm", "I've", "I'd", "I'll", 'I’m', 'I’ve', 'I’d', 'I’ll']);
+
+function extractEntities(text, sourceLanguage = 'zh') {
   const normalized = normalizeText(text);
   const numbers = extractNumbers(normalized);
-  const latinNames = normalized.match(/\b[A-ZÀ-Ỹ][\p{L}\p{M}'’-]{1,}(?:\s+[A-ZÀ-Ỹ][\p{L}\p{M}'’-]{1,})*/gu) || [];
-  return [...new Set([...numbers, ...latinNames])];
+  if (sourceLanguage !== 'en') {
+    const latinNames = normalized.match(/\b[A-ZÀ-Ỹ][\p{L}\p{M}'’-]{1,}(?:\s+[A-ZÀ-Ỹ][\p{L}\p{M}'’-]{1,})*/gu) || [];
+    return [...new Set([...numbers, ...latinNames])];
+  }
+
+  // Với tiếng Anh: bỏ từ đơn viết hoa đứng đầu câu (It, Ten, Eleven, The, What...),
+  // chỉ giữ cụm tên riêng nhiều từ hoặc từ viết hoa đứng giữa câu.
+  const properNames = [];
+  const pattern = /\b[A-ZÀ-Ỹ][\p{L}\p{M}'’-]{1,}(?:\s+[A-ZÀ-Ỹ][\p{L}\p{M}'’-]{1,})*/gu;
+  for (const match of normalized.matchAll(pattern)) {
+    const phrase = match[0].trim();
+    if (!phrase || ENGLISH_PRONOUN_CAPITALS.has(phrase)) continue;
+    const startIndex = match.index ?? 0;
+    const prefix = normalized.slice(0, startIndex);
+    const isSentenceStart = startIndex === 0 || /(?:^|[.!?…;:\n]["”’')\]\s]*|[“"']\s*)$/.test(prefix);
+    const isMultiWord = phrase.includes(' ');
+    if (!isSentenceStart || isMultiWord) {
+      properNames.push(phrase);
+    }
+  }
+  return [...new Set([...numbers, ...properNames])];
 }
 
-function scoreEntities(sourceText, translatedText) {
-  const entities = extractEntities(sourceText);
+function scoreEntities(sourceText, translatedText, sourceLanguage = 'zh') {
+  const entities = extractEntities(sourceText, sourceLanguage);
   const sourceNumbers = extractNumbers(sourceText);
   const output = normalizeText(translatedText);
   const lowerOutput = output.toLocaleLowerCase();
@@ -169,7 +208,7 @@ function evaluateTranslationQuality({
   const resolvedWeights = resolveWeights(weights);
   const terminology = scoreTerminology(sourceText, translatedText, glossaryTerms, sourceLanguage);
   const coverage = scoreCoverage(sourceText, translatedText, sourceLanguage);
-  const entities = scoreEntities(sourceText, translatedText);
+  const entities = scoreEntities(sourceText, translatedText, sourceLanguage);
   const fluency = scoreFluency(translatedText, targetLanguage);
   const structure = scoreStructure(sourceText, translatedText);
   const metrics = { terminology, coverage, entities, fluency, structure };

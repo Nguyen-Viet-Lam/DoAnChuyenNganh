@@ -129,3 +129,29 @@ test('admin notice email builds escaped HTML and sends via SMTP override or fall
   assert.match(sentPayload.subject, /tạm khóa/i);
 });
 
+test('quality gate ignores English sentence-start capitals and reports missing glossary terms', () => {
+  const { evaluateTranslationQuality } = require('../src/services/qualityGateService');
+  const cleanResult = evaluateTranslationQuality({
+    sourceText: 'Ten o\'clock passed. Eleven arrived quickly. What is it then? Sherlock Holmes smiled at 221B.',
+    translatedText: 'Mười giờ trôi qua. Mười một giờ đến rất nhanh. Vậy rốt cuộc là chuyện gì? Sherlock Holmes mỉm cười tại 221B.',
+    glossaryTerms: [{ originalTerm: 'Sherlock Holmes', vietnameseTerm: 'Sherlock Holmes' }],
+    sourceLanguage: 'en',
+    targetLanguage: 'vi',
+    profile: 'balanced',
+  });
+  assert.equal(cleanResult.metrics.entities.score, 100);
+  assert.equal(cleanResult.metrics.terminology.missingTerms.length, 0);
+  assert.equal(cleanResult.passed, true);
+
+  const missedGlossary = evaluateTranslationQuality({
+    sourceText: 'We went down Baker Street in silence.',
+    translatedText: 'Chúng tôi đi dọc đường Baker trong im lặng.',
+    glossaryTerms: [{ originalTerm: 'Baker Street', vietnameseTerm: 'Phố Baker' }],
+    sourceLanguage: 'en',
+    targetLanguage: 'vi',
+    profile: 'balanced',
+  });
+  assert.equal(missedGlossary.metrics.terminology.missingTerms.length, 1);
+  assert.equal(missedGlossary.metrics.terminology.missingTerms[0].vietnameseTerm, 'Phố Baker');
+});
+

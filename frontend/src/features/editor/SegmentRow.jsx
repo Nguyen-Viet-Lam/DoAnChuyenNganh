@@ -7,6 +7,7 @@ const DECISION_LABELS = {
   GEMINI_SELECTED: 'Chọn Gemini',
   LOCAL_RETAINED: 'Giữ Local (cần xem lại)',
   HUMAN_REVIEW_REQUIRED: 'Cần kiểm tra thủ công',
+  USER_EDITED: 'Đã biên tập thủ công',
 };
 
 const SOURCE_LABELS = {
@@ -15,6 +16,55 @@ const SOURCE_LABELS = {
   LOCAL_CANDIDATE: 'Ứng viên Local',
   USER: 'Biên tập viên',
 };
+
+const REASON_LABELS = {
+  EMPTY_TRANSLATION: 'Bản dịch đang bị rỗng (chặn cứng 0 điểm).',
+  MOJIBAKE: 'Phát hiện ký tự lỗi font / mã hóa (trần tối đa 50 điểm).',
+  CJK_LEAK: 'Còn sót nhiều chữ Hán (≥ 25%) trong bản dịch tiếng Việt (trần tối đa 55 điểm).',
+  COVERAGE_OUT_OF_RANGE: 'Độ dài bản dịch lệch mạnh so với bản gốc (trần tối đa 60 điểm).',
+  ALL_GLOSSARY_MISSED: 'Bỏ sót toàn bộ thuật ngữ Glossary có trong đoạn (trần tối đa 60 điểm).',
+  NUMBER_MISMATCH: 'Thiếu hoặc lệch con số so với bản gốc.',
+};
+
+function buildQualityNotes(qualityDetails) {
+  if (!qualityDetails) return [];
+  const notes = [];
+  const metrics = qualityDetails.metrics || {};
+
+  for (const code of qualityDetails.reasons || []) {
+    if (code === 'NUMBER_MISMATCH' && metrics.entities?.missingNumbers?.length) {
+      notes.push(`Thiếu số liệu gốc trong bản dịch: ${metrics.entities.missingNumbers.slice(0, 4).join(', ')}.`);
+    } else if (REASON_LABELS[code]) {
+      notes.push(REASON_LABELS[code]);
+    }
+  }
+
+  if (metrics.terminology?.total > 0 && metrics.terminology.matched < metrics.terminology.total) {
+    const missingList = (metrics.terminology.missingTerms || [])
+      .slice(0, 3)
+      .map((item) => `“${item.originalTerm}” → “${item.vietnameseTerm}”`)
+      .join(', ');
+    notes.push(
+      missingList
+        ? `Thuật ngữ Glossary khớp ${metrics.terminology.matched}/${metrics.terminology.total} (thiếu: ${missingList}).`
+        : `Thuật ngữ Glossary khớp ${metrics.terminology.matched}/${metrics.terminology.total} từ xuất hiện trong đoạn gốc.`
+    );
+  }
+  if (metrics.entities?.total > 0 && metrics.entities.matched < metrics.entities.total) {
+    notes.push(`Thực thể / tên riêng khớp ${metrics.entities.matched}/${metrics.entities.total} (một số từ viết hoa hoặc số đã bị dịch/biến đổi).`);
+  }
+  if ((metrics.coverage?.score ?? 100) < 80 && metrics.coverage?.ratio !== undefined) {
+    notes.push(`Tỷ lệ độ dài dịch/gốc là ${metrics.coverage.ratio}x, lệch khỏi vùng lý tưởng.`);
+  }
+  if ((metrics.fluency?.score ?? 100) < 80) {
+    notes.push('Độ tự nhiên bị trừ điểm do sót chữ gốc hoặc lặp từ/dấu câu.');
+  }
+  if ((metrics.structure?.score ?? 100) < 80) {
+    notes.push(`Lệch cấu trúc ${metrics.structure.paragraphDelta || 0} đoạn văn, ${metrics.structure.quoteDelta || 0} dấu ngoặc kép.`);
+  }
+
+  return notes;
+}
 
 export default function SegmentRow({
   segment,
@@ -216,12 +266,35 @@ export default function SegmentRow({
                     ['Tự nhiên', qualityDetails.metrics.fluency?.score, qualityDetails.weights?.fluency ?? 0.15],
                     ['Cấu trúc', qualityDetails.metrics.structure?.score, qualityDetails.weights?.structure ?? 0.1],
                   ].map(([label, value, weight]) => (
-                    <span key={label} className="rounded-lg bg-[#18201d] px-2 py-1.5 text-center">
+                    <span
+                      key={label}
+                      className={`rounded-lg border px-2 py-1.5 text-center ${
+                        (value ?? 100) < 60
+                          ? 'border-rose-400/35 bg-rose-500/10 text-rose-200'
+                          : (value ?? 100) < 80
+                            ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                            : 'border-transparent bg-[#18201d] text-[#aeb9b3]'
+                      }`}
+                    >
                       {label} ({Math.round(Number(weight) * 100)}%) <strong className="block text-[#e3e2da]">{Math.round(value ?? 0)}</strong>
                     </span>
                   ))}
                 </div>
               )}
+              {(() => {
+                const notes = buildQualityNotes(qualityDetails);
+                if (!notes.length && qualityDetails?.passed !== false) return null;
+                return (
+                  <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-100">
+                    <div className="font-semibold text-amber-200">Lý do cần xem lại:</div>
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-amber-100/90">
+                      {notes.length > 0 ? notes.map((note) => <li key={note}>{note}</li>) : (
+                        <li>Tổng điểm {Math.round(qualityScore ?? 0)}/100 thấp hơn ngưỡng {qualityDetails?.threshold ?? 80} của cấu hình hiện tại.</li>
+                      )}
+                    </ul>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

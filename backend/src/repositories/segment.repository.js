@@ -28,7 +28,17 @@ async function findSegmentWithNovelAccess(id) {
     include: {
       chapter: {
         include: {
-          novel: { select: { uploaderId: true, members: { select: { userId: true, role: true } } } },
+          novel: {
+            select: {
+              uploaderId: true,
+              sourceLanguage: true,
+              targetLanguage: true,
+              members: { select: { userId: true, role: true } },
+              glossaryTerms: {
+                select: { id: true, originalTerm: true, vietnameseTerm: true, category: true, notes: true },
+              },
+            },
+          },
         },
       },
     },

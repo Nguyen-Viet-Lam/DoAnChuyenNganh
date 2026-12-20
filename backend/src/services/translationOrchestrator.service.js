@@ -31,6 +31,7 @@ const {
   HYBRID_DECISIONS,
   QUALITY_PROFILES,
   evaluateTranslatedBatch,
+  evaluateTranslationQuality,
   partitionByQuality,
   resolveHybridComparison,
 } = require('./qualityGateService');
@@ -102,6 +103,44 @@ function buildGeminiSavePayload(segments, geminiTexts, chapter, qualityProfile =
   return { finalTexts, needsReviewByIndex, evaluations, sources, localCandidates, geminiCandidates };
 }
 
+function buildRetranslateFeedback(segment, chapter, qualityProfile = 'balanced') {
+  const evaluation = segment.translatedText
+    ? evaluateTranslationQuality({
+        sourceText: segment.originalText,
+        translatedText: segment.translatedText,
+        glossaryTerms: chapter.novel?.glossaryTerms || [],
+        sourceLanguage: chapter.novel?.sourceLanguage || 'zh',
+        targetLanguage: chapter.novel?.targetLanguage || 'vi',
+        profile: qualityProfile || segment.qualityDetails?.profile || 'balanced',
+      })
+    : null;
+
+  if (!evaluation) return '';
+  const hints = [];
+  const missingTerms = evaluation.metrics?.terminology?.missingTerms || [];
+  if (missingTerms.length > 0) {
+    const formatted = missingTerms.map((t) => `"${t.originalTerm}" -> "${t.vietnameseTerm}"`).join('; ');
+    hints.push(`- Bắt buộc dùng đúng các thuật ngữ Glossary sau: ${formatted}.`);
+  }
+  const missingNumbers = evaluation.metrics?.entities?.missingNumbers || [];
+  if (missingNumbers.length > 0) {
+    hints.push(`- Giữ nguyên đầy đủ các số liệu gốc: ${missingNumbers.join(', ')}.`);
+  }
+  if ((evaluation.reasons || []).includes('CJK_LEAK')) {
+    hints.push('- Không được để sót bất kỳ chữ Hán nào trong bản dịch tiếng Việt.');
+  }
+  if ((evaluation.reasons || []).includes('COVERAGE_OUT_OF_RANGE')) {
+    hints.push('- Dịch đầy đủ ý, không lược bỏ câu hoặc diễn giải quá dài làm lệch độ dài.');
+  }
+  if ((evaluation.reasons || []).includes('MOJIBAKE')) {
+    hints.push('- Chỉ xuất văn bản tiếng Việt UTF-8 sạch, không ký tự lỗi mã hóa.');
+  }
+  if ((evaluation.metrics?.structure?.paragraphDelta || 0) > 0) {
+    hints.push('- Giữ đúng số đoạn xuống dòng giống bản gốc.');
+  }
+  return hints.join('\n');
+}
+
 async function translateSingleSegment(
   segment,
   chapter,
@@ -109,7 +148,8 @@ async function translateSingleSegment(
   style,
   qualityProfile = 'balanced',
   localResultsBySegmentId = null,
-  previousTranslatedTail = ''
+  previousTranslatedTail = '',
+  reviewFeedback = ''
 ) {
   await segmentRepository.markSegmentsProcessing([segment]);
   try {
@@ -133,6 +173,7 @@ async function translateSingleSegment(
           style,
           context,
           glossary: relevantGlossary,
+          reviewFeedback,
         });
         translated = prepareTranslatedText(raw);
         break;
@@ -691,6 +732,7 @@ async function retranslateSegment({ segmentId, style, qualityProfile, user }) {
         error: Object.assign(new Error(`Đã đạt giới hạn ${AI_DAILY_LIMIT} lượt gọi AI trong ngày`), { quota: true }),
       };
     }
+    const reviewFeedback = buildRetranslateFeedback(segment, chapter, qualityProfile);
     return translateSingleSegment(
       segment,
       chapter,
@@ -698,7 +740,8 @@ async function retranslateSegment({ segmentId, style, qualityProfile, user }) {
       style || chapter.translationStyle || 'natural',
       qualityProfile,
       null,
-      priorSegment?.translatedText || ''
+      priorSegment?.translatedText || '',
+      reviewFeedback
     );
   });
 

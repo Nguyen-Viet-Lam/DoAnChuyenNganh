@@ -4,6 +4,7 @@ const segmentRepository = require('../repositories/segment.repository');
 const { createHttpError } = require('../utils/appError');
 const { canAccessWorkspace, canEditNovel } = require('../utils/permissions');
 const { getChapterMutationBlock, refreshChapter, summarizeSegments } = require('./chapterStateService');
+const { evaluateTranslationQuality } = require('./qualityGateService');
 const { listQaIssues, runQaForChapter } = require('./qaService');
 
 async function getChapterEditorData(chapterId, user) {
@@ -37,10 +38,33 @@ async function updateSegmentTranslation({ segmentId, translatedText, needsReview
 
   const updateData = {};
   if (translatedText !== undefined) {
+    const trimmed = translatedText.trim();
     updateData.translatedText = translatedText;
-    updateData.status = translatedText.trim() ? 'COMPLETED' : 'PENDING';
+    updateData.status = trimmed ? 'COMPLETED' : 'PENDING';
     updateData.errorMessage = null;
     updateData.translationSource = 'USER';
+
+    if (trimmed) {
+      const evaluation = evaluateTranslationQuality({
+        sourceText: segment.originalText,
+        translatedText,
+        glossaryTerms: segment.chapter?.novel?.glossaryTerms || [],
+        sourceLanguage: segment.chapter?.novel?.sourceLanguage || 'zh',
+        targetLanguage: segment.chapter?.novel?.targetLanguage || 'vi',
+        profile: segment.qualityDetails?.profile || 'balanced',
+      });
+      updateData.qualityScore = evaluation.score;
+      updateData.qualityDetails = { ...evaluation, decision: 'USER_EDITED' };
+      if (needsReview === undefined) {
+        updateData.needsReview = Boolean(evaluation.needsReview);
+      }
+    } else {
+      updateData.qualityScore = null;
+      updateData.qualityDetails = null;
+      if (needsReview === undefined) {
+        updateData.needsReview = true;
+      }
+    }
   }
   if (needsReview !== undefined) {
     updateData.needsReview = Boolean(needsReview);

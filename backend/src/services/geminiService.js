@@ -300,11 +300,15 @@ async function translateChapterText({
   style = DEFAULT_STYLE,
   context = '',
   glossary = [],
+  reviewFeedback = '',
 }) {
   const fromLang = LANG_NAMES[sourceLang] || sourceLang;
   const toLang = LANG_NAMES[targetLang] || targetLang;
   const styleGuide = STYLE_GUIDES[style] || STYLE_GUIDES[DEFAULT_STYLE];
   const glossarySection = buildGlossarySection(glossary);
+  const feedbackSection = reviewFeedback
+    ? `\nLƯU Ý KHẮC PHỤC LỖI TỪ LẦN DỊCH TRƯỚC (BẮT BUỘC SỬA ĐÚNG):\n${reviewFeedback}\n`
+    : '';
 
   const prompt = `Bạn là một dịch giả tiểu thuyết chuyên nghiệp. Hãy dịch văn bản sau từ ${fromLang} sang ${toLang}.
 Yêu cầu:
@@ -312,7 +316,7 @@ Yêu cầu:
 - Bản dịch phải mượt mà, mang văn phong tiểu thuyết, không dịch thô kiểu máy móc.
 - Giữ nguyên cấu trúc phân đoạn, lời thoại nhân vật, đại từ xưng hô thống nhất với ngữ cảnh liền trước (nếu có) và tuyệt đối không dịch lại phần tham khảo.
 ${context ? `- Ngữ cảnh truyện:\n${context}` : ''}
-${glossarySection}
+${glossarySection}${feedbackSection}
 Nội dung gốc:
 ${text}
 
