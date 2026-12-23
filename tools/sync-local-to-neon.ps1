@@ -1,40 +1,40 @@
-﻿<#
-.SYNOPSIS
-  Đồng bộ dữ liệu từ PostgreSQL cục bộ (novelverse_ai) lên Neon PostgreSQL Cloud an toàn.
-  - Không lưu hay in mật khẩu DATABASE_URL ra màn hình hoặc Git.
-  - Xuất và nạp 13 bảng theo đúng thứ tự khóa ngoại cha -> con (tương thích 100% Neon không cần quyền superuser).
-#>
+# Sync local PostgreSQL data (novelverse_ai) to Neon PostgreSQL Cloud safely.
+# - Reads local DATABASE_URL from backend/.env without printing secrets.
+# - Exports and imports all 13 tables in parent -> child FK order (no superuser needed on Neon).
 $ErrorActionPreference = 'Stop'
 
 $pgBin = Get-ChildItem 'C:\Program Files\PostgreSQL\*\bin' -Directory -ErrorAction SilentlyContinue |
   Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
 if (-not $pgBin) {
-  throw 'Không tìm thấy thư mục PostgreSQL\*\bin (pg_dump / psql).'
+  throw 'PostgreSQL bin folder (pg_dump / psql) not found.'
 }
 $pgDump = Join-Path $pgBin 'pg_dump.exe'
 $psql   = Join-Path $pgBin 'psql.exe'
 
-# 1. Đọc LOCAL DATABASE_URL từ backend/.env mà không in ra màn hình
+# 1. Read local DATABASE_URL from backend/.env silently
 $envPath = Join-Path $PSScriptRoot '..\backend\.env'
-if (-not (Test-Path $envPath)) { throw "Không tìm thấy $envPath" }
+if (-not (Test-Path $envPath)) { throw "File not found: $envPath" }
 $localLine = Get-Content $envPath | Where-Object { $_ -match '^\s*DATABASE_URL\s*=' } | Select-Object -First 1
-if (-not $localLine) { throw 'Không tìm thấy DATABASE_URL trong backend/.env' }
+if (-not $localLine) { throw 'DATABASE_URL not found in backend/.env' }
 $localUrl = ($localLine -replace '^\s*DATABASE_URL\s*=\s*', '').Trim().Trim('"').Trim("'")
 $localPgUrl = ($localUrl -replace '\?schema=public', '')
 
-# 2. Nhập an toàn NEON DATABASE_URL (ẩn ký tự khi dán)
-$secNeon = Read-Host -AsSecureString 'Dán Neon DATABASE_URL (postgresql://...neon.tech/...) rồi nhấn Enter'
+# 2. Prompt securely for Neon DATABASE_URL (hidden input)
+$secNeon = Read-Host -AsSecureString 'Paste Neon DATABASE_URL (postgresql://...neon.tech/...) and press Enter'
 $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secNeon)
 try {
-  $neonUrl = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr).Trim().Trim('"').Trim("'")
+  $neonUrl = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr).Trim()
 } finally {
   [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
 }
+
+# Strip optional "psql '...'" or quotes if user pasted directly from Neon snippet
+$neonUrl = ($neonUrl -replace '^psql\s+', '').Trim().Trim('"').Trim("'")
 if ($neonUrl -notmatch '^postgresql://.*neon\.tech/') {
-  throw 'Chuỗi Neon không hợp lệ (cần bắt đầu bằng postgresql:// và chứa neon.tech/).'
+  throw 'Invalid Neon URL (must start with postgresql:// and contain neon.tech/).'
 }
 
-# Thứ tự 13 bảng từ cha -> con theo schema.prisma để không lỗi khóa ngoại trên Neon
+# Exact parent -> child FK order matching backend/prisma/schema.prisma
 $orderedTables = @(
   'public.users',
   'public.email_otps',
@@ -51,28 +51,55 @@ $orderedTables = @(
   'public.moderation_logs'
 )
 
-$tmpSql = Join-Path $env:TEMP ("nv_neon_sync_" + [Guid]::NewGuid().ToString('N') + '.sql')
+$tmpDir = Join-Path $env:TEMP ('nv_neon_sync_' + [Guid]::NewGuid().ToString('N'))
+$tmpSql = Join-Path $tmpDir 'payload.sql'
 try {
-  Write-Host '[1/3] Đang xuất 13 bảng theo thứ tự khóa ngoại từ PostgreSQL cục bộ...' -ForegroundColor Cyan
-  "BEGIN;`n" | Set-Content -Path $tmpSql -Encoding UTF8
-  foreach ($tbl in $orderedTables) {
-    $chunk = & $pgDump $localPgUrl --data-only --column-inserts --table=$tbl
-    if ($LASTEXITCODE -ne 0) { throw "pg_dump thất bại ở bảng $tbl" }
-    ($chunk -join "`n") + "`n" | Add-Content -Path $tmpSql -Encoding UTF8
+  New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $env:PGCLIENTENCODING = 'UTF8'
+
+  Write-Host '[1/3] Exporting 13 tables in FK order from local PostgreSQL (raw UTF-8)...' -ForegroundColor Cyan
+  $outStream = [System.IO.File]::Create($tmpSql)
+  try {
+    $headerBytes = $utf8NoBom.GetBytes("SET client_encoding = 'UTF8';`nBEGIN;`n")
+    $outStream.Write($headerBytes, 0, $headerBytes.Length)
+
+    $idx = 0
+    foreach ($tbl in $orderedTables) {
+      $idx++
+      $partFile = Join-Path $tmpDir ("part_{0:D2}.sql" -f $idx)
+      # Write directly to file via --file so PowerShell 5.1 OEM console encoding never touches UTF-8 bytes
+      & $pgDump $localPgUrl --data-only --column-inserts --encoding=UTF8 --table=$tbl --file=$partFile
+      if ($LASTEXITCODE -ne 0) { throw "pg_dump failed on $tbl" }
+      $partBytes = [System.IO.File]::ReadAllBytes($partFile)
+      if ($partBytes.Length -gt 0) {
+        $outStream.Write($partBytes, 0, $partBytes.Length)
+        $nl = $utf8NoBom.GetBytes("`n")
+        $outStream.Write($nl, 0, $nl.Length)
+      }
+    }
+
+    $footerBytes = $utf8NoBom.GetBytes("COMMIT;`n")
+    $outStream.Write($footerBytes, 0, $footerBytes.Length)
+  } finally {
+    $outStream.Dispose()
   }
-  "COMMIT;`n" | Add-Content -Path $tmpSql -Encoding UTF8
 
-  Write-Host '[2/3] Đang làm sạch dữ liệu cũ trên Neon (giữ nguyên cấu trúc 13 bảng)...' -ForegroundColor Cyan
-  $truncateSql = 'TRUNCATE TABLE ' + (($orderedTables | Sort-Object -Descending) -join ', ') + ' RESTART IDENTITY CASCADE;'
+  Write-Host '[2/3] Clearing old rows on Neon (preserving 13-table schema)...' -ForegroundColor Cyan
+  $revTables = @($orderedTables)
+  [Array]::Reverse($revTables)
+  $truncateSql = 'TRUNCATE TABLE ' + ($revTables -join ', ') + ' RESTART IDENTITY CASCADE;'
   $truncateSql | & $psql $neonUrl -v ON_ERROR_STOP=1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Không thể làm sạch bảng trên Neon.' }
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to truncate tables on Neon.' }
 
-  Write-Host '[3/3] Đang nạp toàn bộ dữ liệu lên Neon...' -ForegroundColor Cyan
+  Write-Host '[3/3] Importing all local UTF-8 data to Neon Cloud...' -ForegroundColor Cyan
   & $psql $neonUrl -v ON_ERROR_STOP=1 -f $tmpSql | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Nạp dữ liệu lên Neon thất bại.' }
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to import SQL data to Neon.' }
 
-  Write-Host '=== ĐỒNG BỘ HOÀN TẤT — KIỂM ĐẾM DỮ LIỆU TRÊN NEON ===' -ForegroundColor Green
-  "SELECT 'users' AS tbl, COUNT(*) FROM users UNION ALL SELECT 'genres', COUNT(*) FROM genres UNION ALL SELECT 'novels', COUNT(*) FROM novels UNION ALL SELECT 'chapters', COUNT(*) FROM chapters;" | & $psql $neonUrl
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+  Write-Host '=== SYNC COMPLETE - NEON ROW COUNTS ===' -ForegroundColor Green
+  $countSql = "SELECT 'users' AS tbl, COUNT(*) FROM users UNION ALL SELECT 'genres', COUNT(*) FROM genres UNION ALL SELECT 'novels', COUNT(*) FROM novels UNION ALL SELECT 'chapters', COUNT(*) FROM chapters;"
+  $countSql | & $psql $neonUrl
 } finally {
-  if (Test-Path $tmpSql) { Remove-Item -Force $tmpSql }
+  if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
 }
