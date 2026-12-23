@@ -33,10 +33,17 @@ function generateCsrfToken() {
   return crypto.randomBytes(24).toString('hex');
 }
 
+function resolveCookieSameSite(req) {
+  const configured = String(process.env.COOKIE_SAME_SITE || 'lax').trim().toLowerCase();
+  if (configured === 'none' && shouldUseSecureCookies(req)) return 'none';
+  if (configured === 'strict') return 'strict';
+  return 'lax';
+}
+
 function buildAuthCookieOptions(req) {
   return {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: resolveCookieSameSite(req),
     secure: shouldUseSecureCookies(req),
     path: '/api',
     maxAge: AUTH_COOKIE_MAX_AGE_MS,
@@ -46,7 +53,7 @@ function buildAuthCookieOptions(req) {
 function buildCsrfCookieOptions(req) {
   return {
     httpOnly: false,
-    sameSite: 'lax',
+    sameSite: resolveCookieSameSite(req),
     secure: shouldUseSecureCookies(req),
     path: '/',
     maxAge: AUTH_COOKIE_MAX_AGE_MS,

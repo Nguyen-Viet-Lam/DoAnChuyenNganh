@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const DEV_API_URL = `http://${window.location.hostname || 'localhost'}:5000/api`;
 export const API_BASE_URL =
-  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? DEV_API_URL : 'http://localhost:5000/api');
+  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? DEV_API_URL : '/api');
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const CSRF_COOKIE_NAME = 'nv_csrf';
