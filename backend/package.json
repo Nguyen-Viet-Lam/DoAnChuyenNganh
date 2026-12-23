@@ -16,8 +16,7 @@
     "dataset:export": "node scripts/export-training-dataset.js --write",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
-    "db:seed": "prisma db seed",
-    "db:seed:demo": "node prisma/seed-realistic-demo.js"
+    "db:seed": "prisma db seed"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",

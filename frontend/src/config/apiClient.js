@@ -27,10 +27,19 @@ function readCookie(name) {
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   withCredentials: true,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },
 });
+
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+const MAX_GET_RETRIES = 2;
+const RETRY_DELAY_MS = 3000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 let csrfBootstrapPromise = null;
 
@@ -61,10 +70,26 @@ apiClient.interceptors.request.use(async (config) => {
 
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const config = error.config || {};
+    const method = String(config.method || 'GET').toUpperCase();
+    const status = error.response?.status;
+    const isColdStartError = !error.response || RETRYABLE_STATUSES.has(status);
+
+    // Tự động thử lại nhẹ với request GET khi Render Free đang khởi động (cold-start 502/503/504)
+    if (method === 'GET' && isColdStartError && (config.__retryCount || 0) < MAX_GET_RETRIES) {
+      config.__retryCount = (config.__retryCount || 0) + 1;
+      await sleep(RETRY_DELAY_MS * config.__retryCount);
+      return apiClient(config);
+    }
+
+    if (isColdStartError && !error.response?.data?.message) {
+      error.message = 'Máy chủ đang khởi động lại, vui lòng thử lại sau vài giây.';
+    }
+
     const accountLocked = error.response?.data?.code === 'ACCOUNT_LOCKED';
-    const skipExpired = Boolean(error.config?.skipSessionExpired);
-    if (!skipExpired && ((error.response?.status === 401 && !error.config?.url?.includes('/auth/login')) || accountLocked)) {
+    const skipExpired = Boolean(config.skipSessionExpired);
+    if (!skipExpired && ((status === 401 && !config.url?.includes('/auth/login')) || accountLocked)) {
       window.dispatchEvent(new CustomEvent('novelverse:session-expired', {
         detail: {
           message: accountLocked
